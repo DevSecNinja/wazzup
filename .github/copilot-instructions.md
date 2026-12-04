@@ -11,13 +11,13 @@ feeds, ranks items against configured interests, generates English briefings
 through an AI provider abstraction, persists rolling state in a GitHub Release
 asset, and publishes `public/` to GitHub Pages.
 
-- Backend: **Python** under [src/wazzup](src/wazzup). Single runtime
-  dependency: `PyYAML` (see [requirements.txt](requirements.txt)).
-- Frontend: vanilla **HTML/CSS/JavaScript** under [public/](public).
-- Tests: stdlib **unittest** under [tests/](tests) with RSS fixtures in
-  [tests/fixtures/](tests/fixtures).
-- Automation: **mise** + **Task** ([Taskfile.yml](Taskfile.yml)). A thin
-  [Makefile](Makefile) just shells out to `task`.
+- Backend: **Python** under [src/wazzup](../src/wazzup). Single runtime
+  dependency: `PyYAML` (see [requirements.txt](../requirements.txt)).
+- Frontend: vanilla **HTML/CSS/JavaScript** under [public/](../public).
+- Tests: stdlib **unittest** under [tests/](../tests) with RSS fixtures in
+  [tests/fixtures/](../tests/fixtures).
+- Automation: **mise** + **Task** ([Taskfile.yml](../Taskfile.yml)). A thin
+  [Makefile](../Makefile) just shells out to `task`.
 - Repo size: small (~10 Python modules, ~10 unit-test modules, a few
   workflows). No `node_modules`, no compiled artifacts, no `requirements-dev.txt`.
 
@@ -25,13 +25,13 @@ asset, and publishes `public/` to GitHub Pages.
 
 The canonical toolchain (Python, Task, dprint, yamlfmt, yamllint, actionlint,
 gitleaks, lefthook, zizmor, cocogitto) and its pinned versions live in
-[.mise.toml](.mise.toml). Always treat that file as the source of truth; do
+[.mise.toml](../.mise.toml). Always treat that file as the source of truth; do
 not hard-code tool versions in code or docs.
 
 Devcontainer / cloud-agent realities (validated):
 
 - The devcontainer uses the `mise` installed in the shared base image. If an
-  existing container reports an older `mise` than [.mise.toml](.mise.toml)
+  existing container reports an older `mise` than [.mise.toml](../.mise.toml)
   requires, update/rebuild the base image before relying on `mise install`,
   `mise exec`, or lefthook hooks.
 - `mise install` installs the pinned Python, Task, Node.js, Copilot CLI, and
@@ -65,7 +65,7 @@ mise exec -- task install
 
 ## Build, test, validate
 
-The CI workflow ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs,
+The CI workflow ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs,
 in order:
 
 1. `task install` – installs `PyYAML`.
@@ -108,48 +108,48 @@ Taskfile.yml  Makefile  pyproject.toml  requirements.txt  renovate.json5
 README.md  LICENSE  .gitignore
 ```
 
-Python package [src/wazzup/](src/wazzup):
+Python package [src/wazzup/](../src/wazzup):
 
-- [`pipeline.py`](src/wazzup/pipeline.py) – `main()` entrypoint
+- [`pipeline.py`](../src/wazzup/pipeline.py) – `main()` entrypoint
   (`python -m wazzup.pipeline`); orchestrates fetch → dedupe → score →
   briefing → publish. Console script: `wazzup`.
-- [`feeds.py`](src/wazzup/feeds.py) – RSS/Atom fetch and normalization
+- [`feeds.py`](../src/wazzup/feeds.py) – RSS/Atom fetch and normalization
   (uses fixtures via `--fixture-dir`).
-- [`scoring.py`](src/wazzup/scoring.py) – deterministic interest/source/
+- [`scoring.py`](../src/wazzup/scoring.py) – deterministic interest/source/
   freshness scoring.
-- [`ai.py`](src/wazzup/ai.py) – AI provider abstraction. Selected by env
+- [`ai.py`](../src/wazzup/ai.py) – AI provider abstraction. Selected by env
   `AI_PROVIDER` (`copilot-cli` or `fake`). `fake` is the default in tests
   and CI. Copilot models come from the shared `DevSecNinja/.github`
-  `copilot-models.json` data policy via [`model_policy.py`](src/wazzup/model_policy.py).
+  `copilot-models.json` data policy via [`model_policy.py`](../src/wazzup/model_policy.py).
   Curator/transparency use the `default` role; the writer uses `writer`.
   Explicit constructor models override environment values; the writer's env
   precedence is `COPILOT_WRITER_MODEL` then `COPILOT_MODEL`. The writer uses
   `COPILOT_AGENT=wazzup-writer`; the agent prompt lives in
-  [`.github/agents/wazzup-writer.agent.md`](.github/agents/wazzup-writer.agent.md).
+  [`.github/agents/wazzup-writer.agent.md`](../.github/agents/wazzup-writer.agent.md).
   Never add local production model defaults or agent frontmatter model pins.
   Policy failures, invalid overrides, and unavailable models must block rather
   than select auto, a CLI default, or another provider. Fake mode never loads
-  the model policy. See [docs/github-actions.md](docs/github-actions.md#shared-model-policy).
-- [`publisher.py`](src/wazzup/publisher.py) – writes YAML state and JSON
+  the model policy. See [docs/github-actions.md](../docs/github-actions.md#shared-model-policy).
+- [`publisher.py`](../src/wazzup/publisher.py) – writes YAML state and JSON
   mirrors under `public/data/`.
-- [`validate_data.py`](src/wazzup/validate_data.py) – `wazzup-validate-data`
+- [`validate_data.py`](../src/wazzup/validate_data.py) – `wazzup-validate-data`
   console script.
-- [`build_info.py`](src/wazzup/build_info.py) – writes static build metadata
+- [`build_info.py`](../src/wazzup/build_info.py) – writes static build metadata
   (`public/data/build-info.json`) for the PWA footer and SW cache version.
-- [`config.py`](src/wazzup/config.py), [`models.py`](src/wazzup/models.py) –
+- [`config.py`](../src/wazzup/config.py), [`models.py`](../src/wazzup/models.py) –
   YAML config loading and dataclasses.
 
 Configuration consumed at runtime:
 
-- [config/sources.yml](config/sources.yml) – RSS/Atom source registry.
-- [config/interests.yml](config/interests.yml) – interests, weights, locale,
+- [config/sources.yml](../config/sources.yml) – RSS/Atom source registry.
+- [config/interests.yml](../config/interests.yml) – interests, weights, locale,
   timezone (`Europe/Amsterdam`), retention (35 days).
 
-PWA static assets in [public/](public): `index.html`, `app.js`, `styles.css`,
+PWA static assets in [public/](../public): `index.html`, `app.js`, `styles.css`,
 `sw.js`, `manifest.webmanifest`, `icons/`. Generated data lives under
 `public/data/` and is not committed (see `.gitignore`).
 
-GitHub Actions workflows ([.github/workflows/](.github/workflows)):
+GitHub Actions workflows ([.github/workflows/](../.github/workflows)):
 
 - `ci.yml` – PR validation (the one you must keep green).
 - `lint.yml` – reusable lint pipeline (Markdown / YAML / workflows).
@@ -159,11 +159,11 @@ GitHub Actions workflows ([.github/workflows/](.github/workflows)):
   repo automation.
 
 Docs worth reading before non-trivial changes:
-[docs/architecture.md](docs/architecture.md),
-[docs/requirements.md](docs/requirements.md),
-[docs/testing.md](docs/testing.md),
-[docs/github-actions.md](docs/github-actions.md), and the three ADRs in
-[docs/adr/](docs/adr).
+[docs/architecture.md](../docs/architecture.md),
+[docs/requirements.md](../docs/requirements.md),
+[docs/testing.md](../docs/testing.md),
+[docs/github-actions.md](../docs/github-actions.md), and the three ADRs in
+[docs/adr/](../docs/adr).
 
 ## Pre-PR validation checklist
 
@@ -185,7 +185,7 @@ produce the same result.
 - Conventional Commits are enforced by the commit-msg hook (`cocogitto`).
 - Python: prefer `from __future__ import annotations`, stdlib only beyond
   `PyYAML`. Do not add new runtime dependencies without updating both
-  [requirements.txt](requirements.txt) and [pyproject.toml](pyproject.toml).
+  [requirements.txt](../requirements.txt) and [pyproject.toml](../pyproject.toml).
 - Keep generated artifacts out of git: `public/data/`, `.state/`, and
   `__pycache__/` are gitignored.
 - Tool versions are managed by mise + Renovate annotations
