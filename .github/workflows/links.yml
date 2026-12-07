@@ -40,3 +40,7 @@ jobs:
     with:
       # renovate: datasource=crate depName=lychee
       lychee-version: "0.24.2"
+      # The news-mail templates hold {{URL}} placeholders, filled in when a mail
+      # is rendered: they aren't links until then.
+      exclude-paths: |-
+        ^\.github/skills/wazzup-news-mail/templates/
