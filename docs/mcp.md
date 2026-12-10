@@ -100,7 +100,9 @@ restart pagination when the publication changes. `data.total` is the matching
 count across the retained snapshot, not an estimate of all historical news.
 
 Repeated primary article IDs use the newest published record. Related coverage
-stays grouped in searches. Looking up a related citation ID returns
+stays grouped in searches. Related-ID lookups also examine older retained snapshots,
+so a newer primary record does not hide coverage still available in the archive.
+Looking up a related citation ID returns
 `parentArticleId` and `groupRanking`; the group score is not represented as an
 independently computed score for that source. Score reasons are copied from the
 published artifacts, not recalculated against current interests.
@@ -181,6 +183,8 @@ The server treats news text as untrusted content, preserves source attribution,
 and does not fetch full articles. It accepts no tool-supplied URLs or local paths.
 Remote artifact references are constrained to the configured site/data prefix;
 local paths cannot escape the configured directory, including via symlinks.
+Local artifacts must be regular files. POSIX reads reject symlink components;
+Windows reads check the opened file's location before reading its contents.
 
 Stdio runs on the MCP client's execution host and opens no inbound port. Clients
 that only accept a URL need a separately implemented deployment. The existing

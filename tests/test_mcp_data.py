@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import stat
 import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPResponse
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 from wazzup.ai import SummaryResponse, TransparencyReportResponse
@@ -65,7 +68,10 @@ class ReaderTests(unittest.TestCase):
         write_data(self.root / path, {**self.payload(path), **updates})
 
     def test_published_contract_keeps_candidates_citations_and_score_reasons(self) -> None:
-        result = self.reader.query("get_briefing")
+        retrieved = NOW + timedelta(seconds=30)
+        with patch("wazzup.mcp_data.datetime", wraps=datetime) as clock:
+            clock.now.return_value = retrieved
+            result = self.reader.query("get_briefing")
         self.assertEqual(["article-a", "related-a"], result.data["sourceItemIds"])
         self.assertEqual("https://example.com/a", result.data["citations"][0]["url"])
         self.assertEqual("Europe/Amsterdam", result.data["timezone"])
@@ -78,7 +84,8 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(40, related["groupRanking"]["score"])
         self.assertEqual("article-a", related["parentArticleId"])
         self.assertTrue(result.provenance.artifacts)
-        self.assertTrue(all(item.ageSeconds >= 0 for item in result.provenance.artifacts))
+        self.assertEqual(retrieved.isoformat(), result.provenance.retrievedAt)
+        self.assertTrue(all(item.ageSeconds == 30 for item in result.provenance.artifacts))
 
     def test_retained_kind_resolution_ignores_expired_kind_pointer(self) -> None:
         self.change("latest.json", latestMorningBriefingUrl="data/briefings/2020/01/01/morning.json")
@@ -113,6 +120,15 @@ class ReaderTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(DataError, "invalid_input"):
                 self.reader.query("search_articles", **kwargs)
 
+    def test_unrepresentable_utc_timestamps_preserve_error_codes(self) -> None:
+        for value in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(DataError, "invalid_input: Invalid timestamp"):
+                    self.reader.query("search_articles", after=value)
+                self.change(ARTICLES, generatedAt=value)
+                with self.assertRaisesRegex(DataError, "invalid_data: Invalid timestamp"):
+                    self.reader.read(ARTICLES, Budget())
+
     def test_pagination_is_bound_to_filters_and_snapshot(self) -> None:
         first = self.reader.query("search_articles", limit=1)
         self.assertEqual("article-a", first.data["items"][0]["id"])
@@ -138,7 +154,26 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(2, result.data["total"])
         self.assertEqual("Security release", result.data["items"][0]["title"])
 
-    def test_empty_published_summary_and_message_are_valid(self) -> None:
+    def test_related_lookup_preserves_older_retained_coverage(self) -> None:
+        old_path = "articles/2026/12/09.json"
+        old = self.payload(ARTICLES)
+        old["generatedAt"] = (NOW - timedelta(days=1)).isoformat()
+        write_data(self.root / old_path, old)
+        current = self.payload(ARTICLES)
+        current["items"][0]["relatedItems"] = []
+        current["items"][0]["score"] = 99
+        write_data(self.root / ARTICLES, current)
+        self.change("manifest.json", articles=[old_path, ARTICLES])
+
+        related = self.reader.query("get_article", article_id="related-a").data
+
+        self.assertEqual(40, related["groupRanking"]["score"])
+        self.assertEqual(old["generatedAt"], related["generatedAt"])
+        self.assertTrue(related["artifactUrl"].endswith(old_path))
+        self.assertEqual(99, self.reader.query("get_article", article_id="article-a").data["score"])
+        self.assertEqual(2, self.reader.query("search_articles").data["total"])
+
+    def test_empty_published_strings_are_valid(self) -> None:
         articles = self.payload(ARTICLES)
         articles["items"][0]["summary"] = ""
         write_data(self.root / ARTICLES, articles)
@@ -147,6 +182,13 @@ class ReaderTests(unittest.TestCase):
         write_data(self.root / "sources/status.json", statuses)
         self.assertEqual("", self.reader.query("get_article", article_id="article-a").data["summary"])
         self.assertEqual("", self.reader.query("get_source_status").data["sources"][0]["message"])
+        for path, operation in ((BRIEFING, "get_briefing"), (REPORT, "get_transparency_report")):
+            with self.subTest(path=path):
+                document = self.payload(path)
+                document["sections"][0]["title"] = ""
+                write_data(self.root / path, document)
+                self.assertEqual("", self.reader.query(operation).data["sections"][0]["title"])
+        self.assertEqual(2, self.reader.query("list_briefings").data["total"])
 
     def test_missing_artifact_retries_once_without_partial_success(self) -> None:
         (self.root / ARTICLES).unlink()
@@ -172,6 +214,16 @@ class ReaderTests(unittest.TestCase):
         with patch.object(self.reader, "read", side_effect=changing_read):
             self.assertEqual(2, self.reader.query("search_articles").data["total"])
         self.assertEqual(4, calls)
+
+    def test_stale_latest_briefing_retries_for_all_lookup_routes(self) -> None:
+        briefing_id = self.payload(BRIEFING)["id"]
+        self.change(BRIEFING, generatedAt=(NOW - timedelta(hours=1)).isoformat())
+        cases = [("list_briefings", {}), *[("get_briefing", {"ref": ref}) for ref in ("latest", "hourly", briefing_id)]]
+        for operation, arguments in cases:
+            with self.subTest(operation=operation, arguments=arguments), patch.object(self.reader, "read", wraps=self.reader.read) as read:
+                with self.assertRaisesRegex(DataError, "upstream_consistency"):
+                    self.reader.query(operation, **arguments)
+                self.assertEqual(2, sum(call.args[0] == BRIEFING for call in read.call_args_list))
 
     def test_metadata_mismatch_and_invalid_payloads_fail_explicitly(self) -> None:
         self.change("latest.json", generatedAt="2026-12-10T08:00:00Z")
@@ -212,9 +264,12 @@ class ReaderTests(unittest.TestCase):
                 with self.assertRaisesRegex(DataError, "Invalid manifest"):
                     self.reader.query("manifest")
         for base in ("http://example.com/", "https://user:pass@example.com/", "https://example.com/../",
-                     "https://example.com/%2e%2e/", "https://example.com/?key=x", "https://example.com/#fragment"):
+                     "https://example.com/%2e%2e/", "https://example.com/?key=x", "https://example.com/#fragment",
+                     "https://example.com/?", "https://example.com/#"):
             with self.subTest(base=base), self.assertRaisesRegex(DataError, "configuration"):
                 ArtifactReader(base_url=base)
+        self.assertEqual("https://example.com/wazzup/data/manifest.json",
+                         ArtifactReader(base_url="https://example.com/wazzup/").location("manifest.json"))
 
     def test_local_symlink_escape_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as external:
@@ -240,6 +295,67 @@ class ReaderTests(unittest.TestCase):
 
         with patch.object(path_type, "resolve", resolve), self.assertRaisesRegex(DataError, "escapes"):
             self.reader.query("search_articles")
+
+    def test_local_read_does_not_resolve_an_unchecked_path_again(self) -> None:
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / "manifest.json"
+            write_data(outside, {**self.payload("manifest.json"), "retentionDays": 99})
+            path_type = type(self.root)
+            original = path_type.resolve
+            target = (self.root / "manifest.json").resolve()
+            calls = 0
+
+            def resolve(path, *args, **kwargs):
+                nonlocal calls
+                if path == target:
+                    calls += 1
+                    if calls > 1:
+                        return outside
+                return original(path, *args, **kwargs)
+
+            with patch.object(path_type, "resolve", resolve):
+                self.assertEqual(3, self.reader.read("manifest.json", Budget())["retentionDays"])
+
+    def test_opened_nonregular_file_is_rejected(self) -> None:
+        with patch("os.fstat", return_value=Mock(st_mode=stat.S_IFIFO)):
+            with self.assertRaisesRegex(DataError, "regular file"):
+                self.reader.read("manifest.json", Budget())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "Named FIFOs require POSIX.")
+    def test_local_fifo_is_rejected_without_a_writer(self) -> None:
+        target = self.root / ARTICLES
+        target.unlink()
+        os.mkfifo(target)
+        with self.assertRaisesRegex(DataError, "regular file"):
+            self.reader.read(ARTICLES, Budget())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory-relative open check.")
+    def test_posix_rejects_a_file_replaced_after_path_validation(self) -> None:
+        original_open = os.open
+        target = self.root / ARTICLES
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / target.name
+            write_data(outside, self.payload(ARTICLES))
+
+            def open_after_replacement(path, flags, **kwargs):
+                if path == target.name:
+                    target.unlink()
+                    target.symlink_to(outside)
+                return original_open(path, flags, **kwargs)
+
+            with patch("os.open", side_effect=open_after_replacement):
+                with self.assertRaisesRegex(DataError, "upstream_error"):
+                    self.reader.read(ARTICLES, Budget())
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle containment check.")
+    def test_windows_checks_the_opened_file_location(self) -> None:
+        original_open = os.open
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / "manifest.json"
+            write_data(outside, self.payload("manifest.json"))
+            with patch("os.open", side_effect=lambda *args, **kwargs: original_open(outside, args[1])):
+                with self.assertRaisesRegex(DataError, "escapes"):
+                    self.reader.read("manifest.json", Budget())
 
     def test_limits_and_deadline_are_enforced(self) -> None:
         with patch("wazzup.mcp_data.MAX_ARTIFACT_BYTES", 10), self.assertRaisesRegex(DataError, "limit_exceeded"):
@@ -269,6 +385,31 @@ class ReaderTests(unittest.TestCase):
                 self.assertNotIn("secret-detail", str(caught.exception))
         with self.assertRaisesRegex(DataError, "redirects"):
             NoRedirects().redirect_request(None, None, 302, "", {}, "https://example.com/")
+
+    def test_remote_body_framing_must_be_complete(self) -> None:
+        raw = json.dumps(self.payload("manifest.json")).encode()
+        chunk = f"{len(raw):x}\r\n".encode() + raw + b"\r\n"
+        cases = [
+            (f"Content-Length: {len(raw)}\r\n".encode(), raw, True),
+            (f"Content-Length: {len(raw) + 1}\r\n".encode(), raw, False),
+            (b"Transfer-Encoding: chunked\r\n", chunk + b"0\r\n\r\n", True),
+            (b"Transfer-Encoding: chunked\r\n", chunk, False),
+            (b"", raw, True),
+        ]
+        for headers, body, complete in cases:
+            with self.subTest(headers=headers, complete=complete):
+                socket = Mock()
+                socket.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n" + body)
+                response = HTTPResponse(socket)
+                response.begin()
+                with patch("wazzup.mcp_data.build_opener") as opener:
+                    opener.return_value.open.return_value = response
+                    reader = ArtifactReader()
+                    if complete:
+                        self.assertEqual(3, reader.read("manifest.json", Budget())["retentionDays"])
+                    else:
+                        with self.assertRaisesRegex(DataError, "upstream_error"):
+                            reader.read("manifest.json", Budget())
 
 
 if __name__ == "__main__":

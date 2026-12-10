@@ -5,10 +5,15 @@ import binascii
 import hashlib
 import json
 import math
+import os
 import re
+import stat
 import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.error import HTTPError, URLError
@@ -57,15 +62,15 @@ def timestamp(value: Any, code: str = "invalid_data") -> datetime:
     )
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise DataError(code, "Invalid timestamp.") from None
 
 
-def fields(payload: Any, expected: dict[str, type]) -> None:
+def fields(payload: Any, expected: dict[str, type], *, allow_empty: tuple[str, ...] = ("summary", "message")) -> None:
     require(isinstance(payload, dict), "Expected a JSON object.")
     for key, kind in expected.items():
         value = payload.get(key)
-        require(type(value) is kind and (kind is not str or bool(value) or key in ("summary", "message")), f"Invalid or missing {key}.")
+        require(type(value) is kind and (kind is not str or bool(value) or key in allow_empty), f"Invalid or missing {key}.")
 
 
 def strings(value: Any) -> None:
@@ -149,6 +154,27 @@ class NoRedirects(HTTPRedirectHandler):
         raise DataError("upstream_error", "Artifact redirects are not allowed.")
 
 
+def windows_path(value: str) -> Path:
+    return Path("\\\\" + value[8:] if value.startswith("\\\\?\\UNC\\") else value.removeprefix("\\\\?\\"))
+
+
+def windows_file_path(fd: int) -> Path:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    get_path = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+    get_path.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    get_path.restype = wintypes.DWORD
+    handle = msvcrt.get_osfhandle(fd)
+    size = get_path(handle, None, 0, 0)
+    require(size > 0, "Cannot determine the opened artifact location.", "upstream_error")
+    buffer = ctypes.create_unicode_buffer(size + 1)
+    length = get_path(handle, buffer, len(buffer), 0)
+    require(0 < length < len(buffer), "Cannot determine the opened artifact location.", "upstream_error")
+    return windows_path(buffer.value)
+
+
 class ArtifactReader:
     def __init__(self, base_url: str = DEFAULT_BASE_URL, data_dir: Path | None = None):
         self.data_dir = data_dir.resolve() if data_dir is not None else None
@@ -158,7 +184,7 @@ class ArtifactReader:
             parsed = urlsplit(base_url)
             valid = (
                 parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None
-                and not parsed.query and not parsed.fragment
+                and "?" not in base_url and "#" not in base_url
                 and re.fullmatch(r"/[A-Za-z0-9._/-]*", parsed.path or "/") is not None
                 and not any(part in (".", "..") for part in parsed.path.split("/"))
                 and not re.search(r"[\s\\]", base_url)
@@ -177,17 +203,41 @@ class ArtifactReader:
         require(resolved.is_relative_to(self.data_dir), "Artifact path escapes the data directory.")
         return resolved.as_uri()
 
+    @contextmanager
+    def local_stream(self, path: str) -> Iterator[BinaryIO]:
+        assert self.data_dir is not None
+        with ExitStack() as cleanup:
+            target = self.data_dir / path
+            if os.name == "nt":
+                require(stat.S_ISREG(target.stat().st_mode), "Artifact must be a regular file.")
+                fd = os.open(target, os.O_RDONLY | os.O_BINARY)
+            else:
+                flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                parts = target.parts
+                directory = os.open(parts[0], flags | os.O_DIRECTORY)
+                cleanup.callback(os.close, directory)
+                for part in parts[1:-1]:
+                    directory = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+                    cleanup.callback(os.close, directory)
+                fd = os.open(parts[-1], flags, dir_fd=directory)
+            cleanup.callback(os.close, fd)
+            require(stat.S_ISREG(os.fstat(fd).st_mode), "Artifact must be a regular file.")
+            if os.name == "nt":
+                require(windows_file_path(fd).is_relative_to(windows_path(str(self.data_dir))),
+                        "Artifact path escapes the data directory.")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                yield stream
+
     def _read_bytes(self, path: str, budget: Budget) -> bytes:
         location = self.location(path)
         budget.consume(path)
         try:
-            stream: BinaryIO
             if self.data_dir is not None:
-                stream = (self.data_dir / path).resolve().open("rb")
+                context = self.local_stream(path)
             else:
                 request = Request(location, headers={"Accept": "application/json", "User-Agent": "wazzup-mcp"})
-                stream = build_opener(NoRedirects()).open(request, timeout=min(READ_SECONDS, budget.remaining()))
-            with stream:
+                context = build_opener(NoRedirects()).open(request, timeout=min(READ_SECONDS, budget.remaining()))
+            with context as stream:
                 chunks: list[bytes] = []
                 length = 0
                 while True:
@@ -195,6 +245,7 @@ class ArtifactReader:
                     chunk = stream.read1(min(65536, MAX_ARTIFACT_BYTES + 1 - length))
                     budget.remaining()
                     if not chunk:
+                        require(getattr(stream, "length", None) in (None, 0), "Incomplete artifact response.", "upstream_error")
                         return b"".join(chunks)
                     length += len(chunk)
                     require(length <= MAX_ARTIFACT_BYTES, "Artifact exceeds the size limit.", "limit_exceeded")
@@ -205,7 +256,7 @@ class ArtifactReader:
             raise DataError(code, f"Artifact request failed (HTTP {exc.code}).") from None
         except FileNotFoundError:
             raise DataError("not_found", "Published artifact is missing.") from None
-        except (URLError, OSError):
+        except (URLError, OSError, HTTPException):
             raise DataError("upstream_error", "Cannot read published data; check availability and proxy configuration.") from None
 
     def read(self, path: str, budget: Budget) -> dict[str, Any]:
@@ -306,6 +357,8 @@ class Snapshot:
 
     def briefing(self, path: str) -> dict[str, Any]:
         item = self.load(path)
+        if path == self.pointer("latestBriefingUrl", "briefings") and item["generatedAt"] != self.latest["generatedAt"]:
+            raise SnapshotChanged()
         fields(item, {"id": str, "kind": str, "headline": str, "windowStart": str, "windowEnd": str,
                       "timezone": str, "language": str, "sections": list, "sourceItemIds": list, "citations": list})
         require(item["kind"] in KINDS and item["language"] == "en", "Invalid briefing kind or language.")
@@ -321,7 +374,7 @@ class Snapshot:
         require(citation_ids == ids, "Briefing citations do not match source item IDs.")
         require(bool(item["sections"]), "Briefing has no sections.")
         for section in item["sections"]:
-            fields(section, {"title": str, "bullets": list})
+            fields(section, {"title": str, "bullets": list}, allow_empty=("title",))
             for bullet in section["bullets"]:
                 fields(bullet, {"text": str, "citations": list})
                 strings(bullet["citations"])
@@ -332,10 +385,7 @@ class Snapshot:
         require(isinstance(ref, str) and 0 < len(ref) <= 256, "Invalid briefing reference.", "invalid_input")
         if ref == "latest":
             path = self.pointer("latestBriefingUrl", "briefings")
-            item = self.briefing(path)
-            if item["generatedAt"] != self.latest["generatedAt"]:
-                raise SnapshotChanged()
-            return path, item
+            return path, self.briefing(path)
         candidates = [(path, self.briefing(path)) for path in self.manifest["briefings"]]
         candidates.sort(key=lambda pair: (timestamp(pair[1]["generatedAt"]), pair[1]["id"]), reverse=True)
         for path, item in candidates:
@@ -343,8 +393,8 @@ class Snapshot:
                 return path, item
         raise DataError("not_retained", "No retained briefing matches the requested ID or kind.")
 
-    def articles(self) -> list[dict[str, Any]]:
-        records: dict[str, tuple[datetime, str, dict[str, Any]]] = {}
+    def article_snapshots(self) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
         for path in sorted(self.manifest["articles"]):
             payload = self.load(path)
             if path == self.pointer("latestArticlesUrl", "articles") and payload["generatedAt"] != self.latest["generatedAt"]:
@@ -352,11 +402,15 @@ class Snapshot:
             fields(payload, {"items": list})
             for item in payload["items"]:
                 self.validate_article(item, ranked=True)
-                candidate = (timestamp(payload["generatedAt"]), path)
-                previous = records.get(item["id"])
-                if previous is None or candidate > previous[:2]:
-                    records[item["id"]] = (*candidate, {**item, "generatedAt": payload["generatedAt"], "artifactUrl": self.reader.location(path)})
-        return [record[2] for record in records.values()]
+                records.append({**item, "generatedAt": payload["generatedAt"], "artifactUrl": self.reader.location(path)})
+        records.sort(key=lambda item: (timestamp(item["generatedAt"]), item["artifactUrl"], item["id"]), reverse=True)
+        return records
+
+    def articles(self) -> list[dict[str, Any]]:
+        records: dict[str, dict[str, Any]] = {}
+        for item in self.article_snapshots():
+            records.setdefault(item["id"], item)
+        return list(records.values())
 
     def validate_article(self, item: Any, ranked: bool = False) -> None:
         fields(item, {"schemaVersion": int, "id": str, "title": str, "url": str, "canonicalUrl": str, "sourceId": str,
@@ -439,7 +493,7 @@ class Snapshot:
                 if report[key] != briefing[key]:
                     raise SnapshotChanged()
             for section in report["sections"]:
-                fields(section, {"title": str, "bullets": list})
+                fields(section, {"title": str, "bullets": list}, allow_empty=("title",))
                 strings(section["bullets"])
             fields(report["metrics"], {key: int for key in ("sourceCount", "failedSourceCount", "rawItemCount", "selectedItemCount")})
             require(all(report["metrics"][key] >= 0 for key in ("sourceCount", "failedSourceCount", "rawItemCount", "selectedItemCount")),
@@ -459,12 +513,12 @@ class Snapshot:
             rows.sort(key=lambda row: (-timestamp(row["windowEnd"]).timestamp(), row["id"]))
             return self.page(rows, limit, cursor, {"operation": operation, "kind": kind, "after": str(start), "before": str(end)})
         if operation in ("search_articles", "get_article"):
-            articles = self.articles()
+            articles = self.article_snapshots() if operation == "get_article" else self.articles()
             if operation == "get_article":
                 for item in articles:
                     if item["id"] == article_id:
                         return item, None
-                for item in sorted(articles, key=lambda row: (timestamp(row["generatedAt"]), row["id"]), reverse=True):
+                for item in articles:
                     for child in item.get("relatedItems", []):
                         if child["id"] == article_id:
                             return {**child, "parentArticleId": item["id"], "groupRanking": {
