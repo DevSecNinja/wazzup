@@ -8,6 +8,7 @@ Wazzup is a GitHub-native personal news briefing app. It collects configured RSS
 - [Architecture](docs/architecture.md)
 - [Testing strategy](docs/testing.md)
 - [GitHub Actions design](docs/github-actions.md)
+- [Read-only MCP server](docs/mcp.md)
 - [ADR 0001: GitHub-native static architecture](docs/adr/0001-github-native-static-architecture.md)
 - [ADR 0002: AI execution strategy](docs/adr/0002-ai-execution-strategy.md)
 - [ADR 0003: Generated data state storage](docs/adr/0003-generated-data-state-storage.md)
@@ -20,6 +21,16 @@ Wazzup is a GitHub-native personal news briefing app. It collects configured RSS
 ## AI skills
 
 - [wazzup-news-mail](.github/skills/wazzup-news-mail/SKILL.md) emails you the latest Wazzup briefing as a modern HTML newsletter from GitHub Copilot or Microsoft 365 Copilot Cowork, with `midnight` (default), `editorial`, and `obsidian` themes.
+
+## MCP access
+
+The optional-to-run `wazzup-mcp` command exposes published briefings, article search
+and score explanations, source health, and transparency reports over stdio.
+It reads the public GitHub Pages JSON without GitHub or AI credentials and never
+generates news or modifies state. Install the package with
+`mise exec -- python -m pip install .`, then configure a command-based MCP client.
+See [installation, tools, resources, and limits](docs/mcp.md). Remote HTTP hosting
+is not included.
 
 ## Implemented app
 

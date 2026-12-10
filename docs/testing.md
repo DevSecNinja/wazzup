@@ -33,6 +33,8 @@ Implemented tests:
 - [../tests/test_publisher.py](../tests/test_publisher.py): retention by path date, JSON output generation, and manifest updates.
 - [../tests/test_ai.py](../tests/test_ai.py): provider defaulting and Copilot token guard behavior.
 - [../tests/test_model_policy.py](../tests/test_model_policy.py): shared-policy schema/ID validation, bounded fetch failures, override precedence, single-snapshot reuse, fake/import no-network behavior, and early failure summaries. All policy responses are controlled fixtures; no real inference or production credentials are used.
+- [../tests/test_mcp_data.py](../tests/test_mcp_data.py): publisher-to-reader contracts, retention-aware lookup, literal search, ranking provenance, pagination, artifact containment, deployment consistency, size/fetch/deadline limits, and explicit upstream errors.
+- [../tests/test_mcp_server.py](../tests/test_mcp_server.py): six read-only tools and four resources through the official SDK client, structured outputs, current/legacy protocol compatibility, hidden stdio subprocesses, startup validation, and no pipeline imports.
 - [../tests/fixtures/copilot-model-policy-cases.json](../tests/fixtures/copilot-model-policy-cases.json): identical test-only corpus shared with the `DevSecNinja/.github` producer. Each raw JSON document is passed directly to the real consumer parser, preserving duplicate keys and numeric spelling for strict-JSON parity checks. Tests use the committed local copy, never the producer checkout or network.
 - [../tests/test_build_info.py](../tests/test_build_info.py): generated build metadata used by the footer and service worker versioning.
 - [../tests/test_pwa_assets.py](../tests/test_pwa_assets.py): install icons, 24-hour time formatting hooks, build-versioned service worker registration, footer metadata hooks, simplified header, yesterday-summary hooks, capped headlines, article-temperature hooks, source-tag chips, structured item-card hooks, and service worker cache versioning.
@@ -50,6 +52,22 @@ task pipeline:generate:fixtures
 task validate:data
 task pages:build               # restore retained state and validate Pages data
 ```
+
+MCP tests are part of ordinary unittest discovery and use temporary published
+snapshots, not the live Pages site, credentials, or AI. To run just these tests:
+
+```text
+mise exec -- python -m unittest discover -s tests -p "test_mcp*.py"
+```
+
+Set `PYTHONPATH=src` when invoking unittest directly. Windows subprocesses are
+hidden. The native symlink-escape test skips when the operating system denies
+symlink creation; a separate resolved-path test still exercises containment.
+The existing pipeline tests also need IANA timezone data on Windows, where it
+may need to be installed separately through Python's `tzdata` package. The MCP
+server itself compares explicit timestamp offsets and does not need that package.
+The commit-message hook passes the message file directly to `cog verify --file`,
+avoiding shell command substitution when committing from Windows.
 
 ## Required baseline tests
 
