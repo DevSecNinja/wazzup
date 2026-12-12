@@ -2,19 +2,20 @@
 
 ## Workflow overview
 
-| Workflow            | Trigger                                                                                 | Responsibility                                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CI                  | Pull request and manual dispatch                                                        | Formatting, syntax linting, tests, compile checks, fixture generation, and generated-data validation.                                            |
-| Lint                | Pull request and manual dispatch                                                        | Reusable organization lint workflow from `DevSecNinja/.github`.                                                                                  |
-| Auto-fix formatting | Manual dispatch                                                                         | Reusable organization formatting workflow that commits dprint/yamlfmt fixes back to the branch.                                                  |
-| News                | Every 20 minutes in the active window, gated on state freshness, and manual dispatch    | Fetch feeds, generate a rolling briefing, validate data, persist release-backed state, and upload a short-lived `public` artifact for debugging. |
-| Pages               | Explicit dispatch from `News` after state persists, push to `main`, and manual dispatch | Deploy PWA and static JSON data to GitHub Pages through the reusable `DevSecNinja/.github` Pages workflow.                                       |
-| Config Sync         | Weekly and manual dispatch                                                              | Open PRs when shared repo config from `DevSecNinja/.github` drifts.                                                                              |
-| Label Sync          | Daily, manual dispatch, and label config changes                                        | Sync repository labels from the org base labels plus repo-specific labels.                                                                       |
-| Labeler             | Pull requests, issues, and manual dispatch                                              | Apply area/type labels using shared labeler automation.                                                                                          |
-| Live smoke          | Not implemented yet                                                                     | Optional real feed and AI provider canary checks with strict budgets.                                                                            |
-| Archive cleanup     | Not implemented yet                                                                     | Keep release-backed rolling state compact and optionally publish monthly recap archives.                                                         |
-| Release automation  | Not implemented yet                                                                     | Future release-please workflow driven by Conventional Commits.                                                                                   |
+| Workflow            | Trigger                                                                                                                                        | Responsibility                                                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| CI                  | Pull request and manual dispatch                                                                                                               | Formatting, syntax linting, tests, compile checks, fixture generation, and generated-data validation.                                            |
+| Lint                | Pull request and manual dispatch                                                                                                               | Reusable organization lint workflow from `DevSecNinja/.github`.                                                                                  |
+| Auto-fix formatting | Manual dispatch                                                                                                                                | Reusable organization formatting workflow that commits dprint/yamlfmt fixes back to the branch.                                                  |
+| News                | Cloudflare trigger Worker dispatch (gated), every 20 minutes in the active window as a fallback, gated on state freshness, and manual dispatch | Fetch feeds, generate a rolling briefing, validate data, persist release-backed state, and upload a short-lived `public` artifact for debugging. |
+| News stale alarm    | Dispatch from the trigger Worker (`stale`) and from `News` after a successful generation (`fresh`)                                             | Open or close the single `news-stale` issue as `github-actions[bot]` ([#373](https://github.com/DevSecNinja/wazzup/issues/373)).                 |
+| Pages               | Explicit dispatch from `News` after state persists, push to `main`, and manual dispatch                                                        | Deploy PWA and static JSON data to GitHub Pages through the reusable `DevSecNinja/.github` Pages workflow.                                       |
+| Config Sync         | Weekly and manual dispatch                                                                                                                     | Open PRs when shared repo config from `DevSecNinja/.github` drifts.                                                                              |
+| Label Sync          | Daily, manual dispatch, and label config changes                                                                                               | Sync repository labels from the org base labels plus repo-specific labels.                                                                       |
+| Labeler             | Pull requests, issues, and manual dispatch                                                                                                     | Apply area/type labels using shared labeler automation.                                                                                          |
+| Live smoke          | Not implemented yet                                                                                                                            | Optional real feed and AI provider canary checks with strict budgets.                                                                            |
+| Archive cleanup     | Not implemented yet                                                                                                                            | Keep release-backed rolling state compact and optionally publish monthly recap archives.                                                         |
+| Release automation  | Not implemented yet                                                                                                                            | Future release-please workflow driven by Conventional Commits.                                                                                   |
 
 ## Recommended workflow boundaries
 
@@ -108,6 +109,12 @@ on:
         default: copilot-cli
         type: choice
         options: [copilot-cli, fake]
+      gated:
+        # Set by the Cloudflare trigger Worker; applies the scheduled gate.
+        description: Apply the scheduled freshness and cadence gate
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -156,7 +163,13 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_REQUESTS_PAT || secrets.COPILOT_GITHUB_TOKEN }}
 ```
 
-GitHub cron is UTC-only and does not understand `Europe/Amsterdam` daylight-saving transitions, and GitHub drops or delays scheduled runs under load. The workflow therefore ticks every 20 minutes from 05:00 to 20:59 UTC (`7,27,47 5-20 * * *`), which covers the 07:00–21:59 local active window in both CET and CEST. A first cadence step skips ticks outside the local window, then reads the `updated_at` of the `wazzup-state.zip` asset on the `news-state` release (one API call) and continues only when the persisted state is at least 100 minutes old. Generations therefore land 100–120 minutes apart, the first stale tick after 07:00 produces the morning briefing, and a dropped tick is made up 20 minutes later. During the morning (07:00–08:59) and evening (20:00–21:59) due windows, a tick with fresh state also downloads the state zip and generates if today's due briefing is missing, so a run that started just before a window cannot hide that window's briefing. That tick passes the detected kind to the pipeline as `FORCE_BRIEFING`, so slow setup that crosses the end of the window still produces it. `MORNING_LOCAL_HOUR` and `EVENING_LOCAL_HOUR` must match `config/interests.yml`, and a test enforces this. A missing or unreadable state asset counts as stale. Before any scheduled generation, if a `News` run failed or timed out within the last 55 minutes, the tick backs off so a persistent failure (for example a token rate limit) does not spend AI requests every 20 minutes. Manual dispatch always runs. Skipped ticks finish in seconds and never install tooling.
+GitHub cron is UTC-only and does not understand `Europe/Amsterdam` daylight-saving transitions, and GitHub drops or delays scheduled runs under load. The workflow therefore ticks every 20 minutes from 05:00 to 20:59 UTC (`7,27,47 5-20 * * *`), which covers the 07:00–21:59 local active window in both CET and CEST. A first cadence step skips ticks outside the local window, then reads the `updated_at` of the `wazzup-state.zip` asset on the `news-state` release (one API call) and continues only when the persisted state is at least 100 minutes old. Generations therefore land 100–120 minutes apart, the first stale tick after 07:00 produces the morning briefing, and a dropped tick is made up 20 minutes later. During the morning (07:00–08:59) and evening (20:00–21:59) due windows, a tick with fresh state also downloads the state zip and generates if today's due briefing is missing, so a run that started just before a window cannot hide that window's briefing. That tick passes the detected kind to the pipeline as `FORCE_BRIEFING`, so slow setup that crosses the end of the window still produces it. `MORNING_LOCAL_HOUR` and `EVENING_LOCAL_HOUR` must match `config/interests.yml`, and a test enforces this. A missing or unreadable state asset counts as stale. Before any scheduled generation, if a `News` run failed or timed out within the last 55 minutes, the tick backs off so a persistent failure (for example a token rate limit) does not spend AI requests every 20 minutes. Manual dispatch always runs, unless it sets `gated=true`, in which case it takes the same gate as a scheduled tick. On scheduled and gated runs, the gate's missing-briefing pin takes precedence over `forceBriefing`, which a gated dispatch leaves at `auto`. Skipped ticks finish in seconds and never install tooling.
+
+### Cloudflare trigger Worker
+
+GitHub still delivered only about 2 of the 48 daily `schedule` ticks, hours late, so the site went stale again ([#373](https://github.com/DevSecNinja/wazzup/issues/373)). The primary trigger is now the Cloudflare Worker in [../worker/](../worker/README.md). Its Cron Trigger (`17,47 5-20 * * *` UTC) checks the Europe/Amsterdam local hour, dispatches `news.yml` on `main` with `gated=true`, and leaves the decision to the gate above. The GitHub `schedule` stays as a fallback; concurrent runs queue in the `news-${{ github.ref }}` group and the later one skips on fresh state. The Worker authenticates with a fine-grained PAT stored only as a Worker secret, scoped to this repository with Actions read and write. See the [Worker runbook](../worker/README.md#owner-runbook) for token creation, deployment, the Workers Free limits and yearly rotation.
+
+The same Worker tick reads `generatedAt` from the live `data/latest.json`. When the data is over 4 hours old and the local window has been open at least that long, it dispatches [`news-stale.yml`](../.github/workflows/news-stale.yml) with `state=stale`. The relay runs `python -m wazzup.stale_alarm` with the workflow token, so the single `news-stale` issue is authored by `github-actions[bot]` and notifies the owner. After a successful generation and Pages dispatch, `News` dispatches the relay with `state=fresh`, which closes the alarm. That dispatch step uses `continue-on-error`, so a relay problem never fails a generation.
 
 Operational learning: the first live News run failed because Copilot CLI was requested but the token secret was empty. The workflow now selects an effective provider before installing Node/Copilot. If `copilot-cli` is requested without `COPILOT_REQUESTS_PAT` or `COPILOT_GITHUB_TOKEN`, it logs a warning and uses `AI_PROVIDER=fake` so the release state and Pages deployment path can still be validated end to end.
 
@@ -326,6 +339,8 @@ Expected secrets:
 | `NOTIFY_WEBHOOK_URL`         | Optional delivery webhook.                                                                                  |
 | `HOME_ASSISTANT_WEBHOOK_URL` | Optional Home Assistant webhook.                                                                            |
 
+The trigger Worker's `GITHUB_PAT` is **not** a repository secret. It is a Cloudflare Worker secret set by the owner with `wrangler secret put` (see the [Worker runbook](../worker/README.md#owner-runbook)).
+
 `COPILOT_MODEL` and `COPILOT_WRITER_MODEL` are optional **environment overrides, not secrets**. They override the shared policy with an explicit validated ID; the workflow deliberately does not set them by default. See [shared model policy](#shared-model-policy).
 
 Rules:
@@ -338,7 +353,7 @@ Rules:
 
 ## Scheduling details
 
-Use a single frequent cron and calculate the active window plus briefing windows in application code or workflow shell using the configured IANA time zone. This handles daylight-saving transitions better than maintaining separate UTC cron expressions. The implemented cadence regenerates whenever the persisted state is older than about two hours, checked every 20 minutes from 07:00 through 21:59 local time, which is a better fit for the rolling daily briefing, survives dropped scheduled runs, and avoids unnecessary AI calls overnight or when feeds are quiet.
+Use a single frequent cron and calculate the active window plus briefing windows in application code or workflow shell using the configured IANA time zone. This handles daylight-saving transitions better than maintaining separate UTC cron expressions. The implemented cadence regenerates whenever the persisted state is older than about two hours, checked every 30 minutes by the Cloudflare trigger Worker (with the 20-minute GitHub schedule as a fallback) from 07:00 through 21:59 local time, which is a better fit for the rolling daily briefing, survives dropped scheduled runs, and avoids unnecessary AI calls overnight or when feeds are quiet.
 
 Recommended behavior:
 

@@ -1,0 +1,70 @@
+---
+# Relay for the news-stale alarm (#373). The trigger Worker in worker/
+# dispatches this with state=stale when the live site stops updating; news.yml
+# dispatches it with state=fresh after a successful generation. It runs with
+# the workflow token so the issue is authored by github-actions[bot] and
+# notifies the owner, and the Worker's PAT only needs Actions write. Kept local
+# because it is specific to this site; DevSecNinja/.github's ci-failure-issue
+# only reacts to workflow_run results.
+name: News stale alarm
+
+on:
+  workflow_dispatch:
+    inputs:
+      state:
+        description: "Site state reported by the trigger Worker or news.yml"
+        required: true
+        type: choice
+        options:
+          - stale
+          - fresh
+      generatedAt:
+        description: "generatedAt of the live data/latest.json (stale only)"
+        required: false
+        default: ""
+        type: string
+      ageHours:
+        description: "Age of the live data in whole hours (stale only)"
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+# One relay at a time so two stale reports cannot open two issues. A newer
+# pending run replaces an older pending one, which is fine: the newest state wins.
+concurrency:
+  group: news-stale-alarm
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    name: Sync news-stale issue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # wazzup.stale_alarm is stdlib-only, so the runner's Python is enough and
+      # the relay skips the mise toolchain install.
+      - name: Open or close the alarm issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          STATE: ${{ inputs.state }}
+          GENERATED_AT: ${{ inputs.generatedAt }}
+          AGE_HOURS: ${{ inputs.ageHours }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |-
+          set -euo pipefail
+          python3 -m wazzup.stale_alarm \
+            --state "${STATE}" \
+            --generated-at "${GENERATED_AT}" \
+            --age-hours "${AGE_HOURS}" \
+            --run-url "${RUN_URL}"

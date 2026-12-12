@@ -25,8 +25,11 @@ Implementation deviations from the original target are intentional for the curre
 ```mermaid
 flowchart LR
     User[User] --> PWA[PWA on GitHub Pages]
-    PWA --> StaticData[Static JSON data]
-    Actions[GitHub Actions scheduler] --> Pipeline[News pipeline]
+    Worker[Cloudflare trigger Worker] -->|workflow_dispatch gated=true| Pipeline[News pipeline]
+    Actions[GitHub Actions schedule fallback] --> Pipeline
+    Worker -->|reads latest.json| StaticData[Static JSON data]
+    Worker -->|stale| Alarm[news-stale relay issue]
+    PWA --> StaticData
     Pipeline --> Feeds[RSS / Atom now; JSON Feed / Podcast RSS later]
     Pipeline --> AI[AI summary provider]
     Pipeline --> StaticData
@@ -99,19 +102,24 @@ src/
     pipeline.py         # CLI orchestration
     publisher.py        # JSON canonical output
     scoring.py          # deterministic ranking
+    stale_alarm.py      # news-stale issue relay (open/keep/close)
     validate_data.py    # generated-data validation
 public/
   index.html
   styles.css
   app.js
+  freshness.js        # "Last updated N hours ago" staleness indicator
   sw.js
   manifest.webmanifest
 tests/
   fixtures/
+  js/                 # node --test for public/freshness.js
+worker/               # Cloudflare trigger Worker (wrangler.jsonc, src/, test/)
 .github/workflows/
   ci.yml
   lint.yml
   news.yml
+  news-stale.yml
   pages.yml
 ```
 
@@ -251,7 +259,7 @@ Example fields:
 
 ## Scheduling model
 
-GitHub Actions cron runs in UTC and can be delayed or dropped. The workflow uses a frequent UTC cron (every 20 minutes) with a local active-window gate plus a freshness gate on the persisted state, so it generates roughly every two hours during the configured active window even when most ticks are lost, and lets the pipeline decide whether a morning or evening briefing is due in the configured IANA time zone.
+GitHub Actions cron runs in UTC and can be delayed or dropped; in practice GitHub delivered only about 2 of 48 daily ticks ([#373](https://github.com/DevSecNinja/wazzup/issues/373)). A Cloudflare Worker Cron Trigger ([../worker/](../worker/README.md)) therefore dispatches the workflow every 30 minutes with `gated=true`, and the workflow keeps a frequent UTC cron (every 20 minutes) as a fallback. Both paths take the same local active-window gate plus a freshness gate on the persisted state, so it generates roughly every two hours during the configured active window, and lets the pipeline decide whether a morning or evening briefing is due in the configured IANA time zone. The Worker also raises a `news-stale` issue when the live site stops updating.
 
 Recommended defaults:
 
