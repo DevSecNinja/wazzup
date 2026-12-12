@@ -195,6 +195,22 @@ class ApiErrorTests(unittest.TestCase):
         self.assertEqual([("POST", "/issues"), ("POST", "/issues")], fake.writes())
         self.assertEqual(1, len(fake.issues))
 
+    def test_create_honors_retry_after_on_a_server_error(self) -> None:
+        fake = FakeGitHub()
+        fake.fail("POST", "/issues", ApiResponse(503, {"retry-after": "30"}, None))
+        sleeps: list[float] = []
+        self.assertEqual("opened #100", run(fake, *STALE, sleeps=sleeps))
+        self.assertEqual([30.0], sleeps)
+
+    def test_create_stops_when_retry_after_exceeds_the_cap(self) -> None:
+        fake = FakeGitHub()
+        fake.fail("POST", "/issues", ApiResponse(503, {"retry-after": "120"}, None))
+        sleeps: list[float] = []
+        with self.assertRaisesRegex(GitHubApiError, "HTTP 503"):
+            run(fake, *STALE, sleeps=sleeps)
+        self.assertEqual([], sleeps)
+        self.assertEqual([("POST", "/issues")], fake.writes())
+
     def test_retries_rate_limited_writes_using_retry_after(self) -> None:
         fake = FakeGitHub()
         fake.fail("POST", "/issues", ApiResponse(429, {"retry-after": "7"}, {"message": "slow down"}))

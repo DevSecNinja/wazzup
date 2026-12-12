@@ -52,6 +52,7 @@ class GitHubApiError(RuntimeError):
         message = response.body.get("message") if isinstance(response.body, dict) else None
         super().__init__(f"{method} {path} failed with HTTP {response.status}{f': {message}' if message else ''}")
         self.status = response.status
+        self.response = response
 
 
 def urllib_transport(method: str, url: str, headers: Mapping[str, str], data: bytes | None) -> ApiResponse:
@@ -77,32 +78,41 @@ def is_rate_limited(response: ApiResponse) -> bool:
     return response.status == 429 or (response.status == 403 and bool(retry_after or remaining == "0"))
 
 
+def server_delay(response: ApiResponse) -> float | None:
+    """Wait the server asked for through Retry-After or the rate-limit reset, if any."""
+    retry_after = response.headers.get("retry-after", "")
+    reset = response.headers.get("x-ratelimit-reset", "")
+    if retry_after.isdigit():
+        return float(retry_after)
+    if is_rate_limited(response) and response.headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+        return float(reset) - time.time()
+    return None
+
+
+def backoff(response: ApiResponse, attempt: int) -> float | None:
+    """Seconds to wait before another attempt, or None when waiting is not allowed.
+
+    A server-directed wait is never shortened: when it exceeds the cap the
+    request fails, and the next Worker tick or Pages deploy reports again.
+    """
+    requested = server_delay(response)
+    if requested is None:
+        return min(float(2**attempt), MAX_RETRY_DELAY_SECONDS)
+    if requested > MAX_RETRY_DELAY_SECONDS:
+        return None
+    return max(requested, 1.0)
+
+
 def retry_delay(response: ApiResponse, attempt: int, idempotent: bool) -> float | None:
     """Seconds to wait before retrying, or None when the failure is final.
 
     A rate-limited request was rejected before GitHub processed it, so it is
     always safe to repeat. A 5xx may arrive after a write already happened, so
-    only idempotent requests are repeated blindly. A server-directed wait is
-    never shortened: when it exceeds the cap the request fails, and the next
-    Worker tick or Pages deploy reports again.
+    only idempotent requests are repeated blindly.
     """
-    rate_limited = is_rate_limited(response)
-    if not rate_limited and not (idempotent and response.status >= 500):
+    if not is_rate_limited(response) and not (idempotent and response.status >= 500):
         return None
-    retry_after = response.headers.get("retry-after", "")
-    reset = response.headers.get("x-ratelimit-reset", "")
-    if retry_after.isdigit():
-        server_delay: float | None = float(retry_after)
-    elif rate_limited and response.headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
-        server_delay = float(reset) - time.time()
-    else:
-        server_delay = None
-    if server_delay is None:
-        return min(float(2**attempt), MAX_RETRY_DELAY_SECONDS)
-    if server_delay > MAX_RETRY_DELAY_SECONDS:
-        return None
-    return max(server_delay, 1.0)
-
+    return backoff(response, attempt)
 
 class GitHubClient:
     def __init__(
@@ -201,10 +211,11 @@ def create_alarm(client: GitHubClient, body: str) -> int:
         try:
             return client.request("POST", "/issues", payload).body["number"]
         except GitHubApiError as error:
-            if error.status < 500 or attempt == MAX_ATTEMPTS:
+            delay = backoff(error.response, attempt) if error.status >= 500 else None
+            if delay is None or attempt == MAX_ATTEMPTS:
                 raise
             # The issue may exist despite the 5xx, so reconcile before resubmitting.
-            client.sleep(float(2**attempt))
+            client.sleep(delay)
             existing = find_open_alarms(client)
             if existing:
                 return existing[0]
