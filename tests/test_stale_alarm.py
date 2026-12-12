@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import json
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import redirect_stdout
 from datetime import UTC, datetime
 
@@ -77,7 +77,13 @@ class FakeSite:
         return ApiResponse(200, {}, {"generatedAt": self.generated_at})
 
 
-def run(fake: FakeGitHub, *args: str, site: FakeSite | None = None, sleeps: list[float] | None = None) -> str:
+def run(
+    fake: FakeGitHub,
+    *args: str,
+    site: FakeSite | None = None,
+    sleeps: list[float] | None = None,
+    clock: Callable[[], datetime] = lambda: NOW,
+) -> str:
     client = GitHubClient("DevSecNinja/wazzup", "token", transport=fake, sleep=(sleeps if sleeps is not None else []).append)
     with redirect_stdout(io.StringIO()):
         return main(
@@ -85,7 +91,7 @@ def run(fake: FakeGitHub, *args: str, site: FakeSite | None = None, sleeps: list
             environ={"SITE_URL": SITE_URL, "STALE_AFTER_HOURS": "4"},
             client=client,
             site_transport=site or FakeSite(),
-            now=NOW,
+            clock=clock,
         )
 
 
@@ -109,7 +115,14 @@ class StaleReportTests(unittest.TestCase):
         fake = FakeGitHub()
         outcome = run(fake, *STALE, site=FakeSite("2026-12-12T12:30:00Z"))
         self.assertTrue(outcome.startswith("skipped: the live data"), outcome)
-        self.assertEqual([], fake.calls)
+        self.assertEqual([], fake.writes())
+
+    def test_a_superseded_report_still_closes_an_open_alarm_on_fresh_data(self) -> None:
+        # This run may have replaced the pending fresh report from Pages.
+        fake = FakeGitHub([{"number": 7, "state": "open"}])
+        outcome = run(fake, *STALE, site=FakeSite("2026-12-12T12:30:00Z"))
+        self.assertEqual("superseded report; closed #7", outcome)
+        self.assertEqual([], fake.open_issues())
 
     def test_opens_the_alarm_when_the_live_site_cannot_be_read(self) -> None:
         site = FakeSite(status=503)
@@ -153,6 +166,16 @@ class FreshReportTests(unittest.TestCase):
         fake = FakeGitHub([{"number": 7, "state": "open"}])
         self.assertEqual("kept #7 open: the live data is still 5 hours old", run(fake, *FRESH))
         self.assertEqual([], fake.writes())
+
+    def test_measures_the_age_after_the_live_read(self) -> None:
+        # Retry waits pushed the live read past four hours; the age must use the later clock.
+        ticks = iter([datetime(2026, 12, 12, 12, 0, tzinfo=UTC), datetime(2026, 12, 12, 12, 2, tzinfo=UTC)])
+        fake = FakeGitHub([{"number": 7, "state": "open"}])
+        outcome = run(fake, *FRESH, site=FakeSite("2026-12-12T08:01:00Z"), clock=lambda: next(ticks))
+        self.assertEqual("kept #7 open: the live data is still 4 hours old", outcome)
+        fresh_again = FakeGitHub([{"number": 7, "state": "open"}])
+        at_noon = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+        self.assertEqual("closed #7", run(fresh_again, *FRESH, site=FakeSite("2026-12-12T08:01:00Z"), clock=lambda: at_noon))
 
     def test_keeps_the_alarm_when_the_live_site_cannot_be_read(self) -> None:
         fake = FakeGitHub([{"number": 7, "state": "open"}])

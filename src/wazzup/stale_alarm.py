@@ -222,23 +222,7 @@ def create_alarm(client: GitHubClient, body: str) -> int:
     raise AssertionError("unreachable")
 
 
-def raise_alarm(client: GitHubClient, generated_at: str, age_hours: int, server_url: str, run_url: str, live: datetime | None) -> str:
-    reported = parse_timestamp(generated_at)
-    if live is not None and reported is not None and live > reported:
-        return f"skipped: the live data from {live.isoformat()} is newer than this report"
-    open_issues = find_open_alarms(client)
-    if open_issues:
-        return f"kept #{open_issues[0]} open"
-    ensure_label(client)
-    number = create_alarm(client, alarm_body(generated_at, age_hours, server_url, client.repository, run_url))
-    return f"opened #{number}"
-
-
-def clear_alarms(client: GitHubClient, run_url: str, live_reader: Callable[[], datetime | None], now: datetime, stale_after_hours: int) -> str:
-    open_issues = find_open_alarms(client)
-    if not open_issues:
-        return "no open alarm"
-    live = live_reader()
+def close_if_fresh(client: GitHubClient, open_issues: list[int], live: datetime | None, now: datetime, stale_after_hours: int, run_url: str) -> str:
     if live is None:
         return f"kept #{open_issues[0]} open: the live data could not be read"
     age_hours = (now - live).total_seconds() / 3600
@@ -255,6 +239,47 @@ def clear_alarms(client: GitHubClient, run_url: str, live_reader: Callable[[], d
             print(f"::warning::Could not comment on #{number}: {error}")
         client.request("PATCH", f"/issues/{number}", {"state": "closed", "state_reason": "completed"})
     return f"closed {', '.join(f'#{number}' for number in open_issues)}"
+
+
+def raise_alarm(
+    client: GitHubClient,
+    generated_at: str,
+    age_hours: int,
+    server_url: str,
+    run_url: str,
+    live: datetime | None,
+    clock: Callable[[], datetime],
+    stale_after_hours: int,
+) -> str:
+    reported = parse_timestamp(generated_at)
+    open_issues = find_open_alarms(client)
+    if live is not None and reported is not None and live > reported:
+        # A newer generation superseded this report. This run may also have
+        # replaced a pending fresh report from Pages, so reconcile instead of
+        # just dropping it.
+        if not open_issues:
+            return f"skipped: the live data from {live.isoformat()} is newer than this report"
+        return f"superseded report; {close_if_fresh(client, open_issues, live, clock(), stale_after_hours, run_url)}"
+    if open_issues:
+        return f"kept #{open_issues[0]} open"
+    ensure_label(client)
+    number = create_alarm(client, alarm_body(generated_at, age_hours, server_url, client.repository, run_url))
+    return f"opened #{number}"
+
+
+def clear_alarms(
+    client: GitHubClient,
+    run_url: str,
+    live_reader: Callable[[], datetime | None],
+    clock: Callable[[], datetime],
+    stale_after_hours: int,
+) -> str:
+    open_issues = find_open_alarms(client)
+    if not open_issues:
+        return "no open alarm"
+    live = live_reader()
+    # Read the clock after the live request so retry waits count toward the age.
+    return close_if_fresh(client, open_issues, live, clock(), stale_after_hours, run_url)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -279,11 +304,11 @@ def main(
     environ: Mapping[str, str] | None = None,
     client: GitHubClient | None = None,
     site_transport: Transport = urllib_transport,
-    now: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> str:
     args = parse_args(argv)
     env = os.environ if environ is None else environ
-    now = now or datetime.now(UTC)
+    clock = clock or (lambda: datetime.now(UTC))
     server_url = env.get("GITHUB_SERVER_URL", "https://github.com")
     site_url = env.get("SITE_URL", "")
     stale_after = env.get("STALE_AFTER_HOURS", str(DEFAULT_STALE_AFTER_HOURS))
@@ -297,13 +322,13 @@ def main(
         client = GitHubClient(repository, token, env.get("GITHUB_API_URL", "https://api.github.com"))
 
     def live_reader() -> datetime | None:
-        return read_live_generated_at(site_transport, site_url, now)
+        return read_live_generated_at(site_transport, site_url, clock())
 
     if args.state == "stale":
         age_hours = validate_stale_inputs(args.generated_at, args.age_hours)
-        outcome = raise_alarm(client, args.generated_at, age_hours, server_url, args.run_url, live_reader())
+        outcome = raise_alarm(client, args.generated_at, age_hours, server_url, args.run_url, live_reader(), clock, int(stale_after))
     else:
-        outcome = clear_alarms(client, args.run_url, live_reader, now, int(stale_after))
+        outcome = clear_alarms(client, args.run_url, live_reader, clock, int(stale_after))
     print(f"news-stale alarm ({args.state}): {outcome}")
     summary_path = env.get("GITHUB_STEP_SUMMARY")
     if summary_path:

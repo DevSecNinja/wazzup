@@ -15,7 +15,7 @@ The site check and the News dispatch run side by side, and every request has a 1
 - **Stale** means the live data is more than 4 hours old (`STALE_AFTER_HOURS`) _and_ the 07:00 window has been open for at least 4 hours. Nothing is generated overnight, so without that grace period every morning would raise an alarm.
 - The relay workflow opens one `news-stale` issue as `github-actions[bot]`, so it reaches your notifications. An issue created with your own PAT would not, because GitHub doesn't notify you about your own activity. The relay is serialized by a concurrency group and keeps an existing open issue instead of opening a second one.
 - After every successful Pages deploy, `pages.yml` dispatches the relay with `state=fresh`. The relay closes the alarm only when the live `latest.json` is younger than 4 hours, so a push that redeploys old news leaves it open.
-- The relay re-reads the live `latest.json` before it opens an issue too, and drops a stale report that a newer generation has already superseded. A late report can't reopen a resolved alarm.
+- The relay re-reads the live `latest.json` before it opens an issue too. A stale report that a newer generation has already superseded never opens an alarm; it closes an open one if the live data is fresh, because it may have replaced a pending `fresh` run. A late report can't reopen a resolved alarm.
 - The `news-stale` label comes from [`.github/labels.yaml`](../.github/labels.yaml) through label-sync, and the relay creates it if the first alarm comes before that sync.
 - The PWA shows "Last updated N hours ago" when the data is more than 3 hours old during 07:00-21:59 local time, using the same grace rule ([`public/freshness.js`](../public/freshness.js)).
 
