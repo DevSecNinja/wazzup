@@ -38,3 +38,19 @@ jobs:
         PYTHONPATH=src python3 scripts/check_format.py && python3 scripts/lint.py && PYTHONPATH=src python3 -m unittest discover -s tests && python3 -m compileall -q src scripts
       build-command: PYTHONPATH=src python3 scripts/pages_build.py
       cloudflare-preview: false
+
+  # Ask the news-stale relay (#373) to close an open alarm now that a deploy is
+  # live. The relay closes it only if the live data is really fresh, so a push
+  # that redeploys old news leaves the alarm open.
+  clear-stale-alarm:
+    name: Clear news-stale alarm
+    needs: pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the news-stale relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run news-stale.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" -f state=fresh

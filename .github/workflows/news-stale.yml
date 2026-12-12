@@ -1,7 +1,9 @@
 ---
 # Relay for the news-stale alarm (#373). The trigger Worker in worker/
-# dispatches this with state=stale when the live site stops updating; news.yml
-# dispatches it with state=fresh after a successful generation. It runs with
+# dispatches this with state=stale when the live site stops updating; pages.yml
+# dispatches it with state=fresh after a successful deploy. Both reports are
+# re-checked against the live latest.json, so a late stale report cannot reopen
+# a resolved alarm and the alarm only closes on fresh live data. It runs with
 # the workflow token so the issue is authored by github-actions[bot] and
 # notifies the owner, and the Worker's PAT only needs Actions write. Kept local
 # because it is specific to this site; DevSecNinja/.github's ci-failure-issue
@@ -12,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       state:
-        description: "Site state reported by the trigger Worker or news.yml"
+        description: "Site state reported by the trigger Worker (stale) or pages.yml (fresh)"
         required: true
         type: choice
         options:
@@ -61,6 +63,9 @@ jobs:
           GENERATED_AT: ${{ inputs.generatedAt }}
           AGE_HOURS: ${{ inputs.ageHours }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Keep in sync with SITE_URL and STALE_AFTER_HOURS in worker/wrangler.jsonc.
+          SITE_URL: https://news.ravensberg.org
+          STALE_AFTER_HOURS: "4"
         run: |-
           set -euo pipefail
           python3 -m wazzup.stale_alarm \

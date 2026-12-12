@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
 
-import worker, { dispatchRequest, isActiveLocalTime, runTick, staleAgeHours } from '../src/index.js';
+import worker, { dispatchRequest, isActiveLocalTime, REQUEST_TIMEOUT_MS, runTick, staleAgeHours } from '../src/index.js';
 
 const ENV = {
   GITHUB_REPOSITORY: 'DevSecNinja/wazzup',
@@ -73,6 +73,12 @@ describe('workflow dispatch', () => {
     assert.match(calls[0].url, /^https:\/\/news\.example\.test\/data\/latest\.json\?t=\d+$/);
   });
 
+  it('resolves latest.json for a site URL without a trailing slash', async () => {
+    const { calls, fetchFn } = fakeFetch({ generatedAt: '2026-07-15T09:30:00Z' });
+    await runTick({ ...ENV, SITE_URL: 'https://news.example.test' }, new Date('2026-07-15T10:17:00Z'), fetchFn);
+    assert.match(calls[0].url, /^https:\/\/news\.example\.test\/data\/latest\.json\?t=\d+$/);
+  });
+
   it('skips the API when the secret is missing', async () => {
     const { calls, fetchFn } = fakeFetch({ generatedAt: '2026-07-15T09:30:00Z' });
     const result = await runTick({ ...ENV, GITHUB_PAT: '' }, new Date('2026-07-15T10:17:00Z'), fetchFn);
@@ -82,14 +88,14 @@ describe('workflow dispatch', () => {
 });
 
 describe('staleness alarm', () => {
-  it('reports a stale site to the relay before dispatching news.yml', async () => {
+  it('reports a stale site to the relay and still dispatches news.yml', async () => {
     // 12:17 CEST; data from 07:00 CEST is 5 hours old.
     const { calls, fetchFn } = fakeFetch({ generatedAt: '2026-07-15T05:00:00Z' });
     const result = await runTick(ENV, new Date('2026-07-15T10:17:00Z'), fetchFn);
     assert.equal(result.stale, true);
     assert.deepEqual(result.dispatched, ['news-stale.yml', 'news.yml']);
-    const [relay, news] = dispatches(calls);
-    assert.match(relay.url, /\/actions\/workflows\/news-stale\.yml\/dispatches$/);
+    const relay = dispatches(calls).find((call) => call.url.includes('/news-stale.yml/'));
+    const news = dispatches(calls).find((call) => call.url.includes('/news.yml/'));
     assert.deepEqual(relay.body, {
       ref: 'main',
       inputs: { state: 'stale', generatedAt: '2026-07-15T05:00:00Z', ageHours: '5' },
@@ -108,6 +114,45 @@ describe('staleness alarm', () => {
   it('treats data younger than the threshold as fresh', () => {
     assert.equal(staleAgeHours('2026-07-15T07:00:00Z', new Date('2026-07-15T10:47:00Z'), ENV.TIME_ZONE, 4), null);
     assert.equal(staleAgeHours('not a date', new Date('2026-07-15T10:47:00Z'), ENV.TIME_ZONE, 4), null);
+  });
+
+  it('reports a failed relay dispatch without losing the news dispatch', async () => {
+    const { fetchFn } = fakeFetch({
+      generatedAt: '2026-07-15T05:00:00Z',
+      dispatch: (url) => (url.includes('/news-stale.yml/') ? new Response('nope', { status: 500 }) : new Response(null, { status: 204 })),
+    });
+    const result = await runTick(ENV, new Date('2026-07-15T10:17:00Z'), fetchFn);
+    assert.equal(result.stale, true);
+    assert.deepEqual(result.dispatched, ['news.yml']);
+    assert.deepEqual(result.errors, ['staleness alarm: dispatch news-stale.yml failed: HTTP 500 nope']);
+  });
+
+  it('dispatches news.yml without waiting for the site probe', async () => {
+    let releaseSite;
+    const site = new Promise((resolve) => {
+      releaseSite = () => resolve(json({ generatedAt: '2026-07-15T09:30:00Z' }));
+    });
+    const { calls, fetchFn } = fakeFetch({ site: () => site });
+    const tick = runTick(ENV, new Date('2026-07-15T10:17:00Z'), fetchFn);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(dispatches(calls).length, 1, 'news.yml dispatched while the site read is pending');
+    releaseSite();
+    assert.deepEqual((await tick).dispatched, ['news.yml']);
+  });
+
+  it('bounds every request with a timeout', async () => {
+    const { calls, fetchFn } = fakeFetch({ generatedAt: '2026-07-15T05:00:00Z' });
+    await runTick(ENV, new Date('2026-07-15T10:17:00Z'), fetchFn);
+    assert.equal(calls.length, 3);
+    for (const call of calls) assert.ok(call.init.signal instanceof AbortSignal, call.url);
+    assert.ok(REQUEST_TIMEOUT_MS > 0 && REQUEST_TIMEOUT_MS < 60000);
+  });
+
+  it('reports a timed-out site probe and still dispatches news.yml', async () => {
+    const { fetchFn } = fakeFetch({ site: () => Promise.reject(new DOMException('The operation timed out.', 'TimeoutError')) });
+    const result = await runTick(ENV, new Date('2026-07-15T10:17:00Z'), fetchFn);
+    assert.deepEqual(result.dispatched, ['news.yml']);
+    assert.deepEqual(result.errors, ['staleness check: The operation timed out.']);
   });
 
   it('still dispatches news.yml when the site cannot be read', async () => {

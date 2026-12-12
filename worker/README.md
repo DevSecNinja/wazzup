@@ -8,13 +8,14 @@ GitHub delivers only a few of the scheduled `news.yml` runs, often hours late, s
 2. It reads `generatedAt` from the live `data/latest.json`, bypassing caches. If the data is stale, it dispatches [`news-stale.yml`](../.github/workflows/news-stale.yml) with `state=stale`.
 3. It dispatches `news.yml` on `main` with `gated=true`. The workflow's existing freshness and cadence gate decides whether to generate, exactly as for `schedule`, so the site regenerates about every two hours (7-8 generations a day). Model pins, the model policy and the `WAZZUP_MAX_AI_COST_USD` cap are unchanged.
 
-Each step is independent: a failed staleness check never blocks the dispatch. API errors and GitHub rate limits are logged as one JSON line per tick, the invocation is marked as failed in Workers Logs, and the next tick retries. Repeated dispatches are harmless because the workflow gate re-checks freshness.
+The site check and the News dispatch run side by side, and every request has a 15-second timeout, so a slow or failing staleness check never delays the dispatch. API errors and GitHub rate limits are logged as one JSON line per tick, the invocation is marked as failed in Workers Logs, and the next tick retries. Repeated dispatches are harmless because the workflow gate re-checks freshness.
 
 ## Staleness alarm
 
 - **Stale** means the live data is more than 4 hours old (`STALE_AFTER_HOURS`) _and_ the 07:00 window has been open for at least 4 hours. Nothing is generated overnight, so without that grace period every morning would raise an alarm.
 - The relay workflow opens one `news-stale` issue as `github-actions[bot]`, so it reaches your notifications. An issue created with your own PAT would not, because GitHub doesn't notify you about your own activity. The relay is serialized by a concurrency group and keeps an existing open issue instead of opening a second one.
-- After a successful generation, `news.yml` dispatches the relay with `state=fresh`, which comments on and closes the open alarm.
+- After every successful Pages deploy, `pages.yml` dispatches the relay with `state=fresh`. The relay closes the alarm only when the live `latest.json` is younger than 4 hours, so a push that redeploys old news leaves it open.
+- The relay re-reads the live `latest.json` before it opens an issue too, and drops a stale report that a newer generation has already superseded. A late report can't reopen a resolved alarm.
 - The `news-stale` label comes from [`.github/labels.yaml`](../.github/labels.yaml) through label-sync, and the relay creates it if the first alarm comes before that sync.
 - The PWA shows "Last updated N hours ago" when the data is more than 3 hours old during 07:00-21:59 local time, using the same grace rule ([`public/freshness.js`](../public/freshness.js)).
 
@@ -142,7 +143,7 @@ cd "$(git rev-parse --show-toplevel)/worker" && npm ci && npx wrangler deploy
    gh workflow run news.yml --repo DevSecNinja/wazzup --ref main
    ```
 
-The issue closes automatically after the next successful generation.
+The issue closes automatically once a Pages deploy serves fresh data.
 
 ## Local development
 

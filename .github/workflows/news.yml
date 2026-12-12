@@ -248,20 +248,6 @@ jobs:
           gh workflow run pages.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
           echo "Dispatched Pages deployment for refreshed news state."
 
-      # Close any open news-stale alarm (#373) through the relay so the issue
-      # stays owned by one workflow. A failed dispatch must not fail the run.
-      - name: Clear news-stale alarm
-        if: ${{ steps.cadence.outputs.should_run == 'true' && steps.pages.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |-
-          set -euo pipefail
-          generated_at="$(jq -r '.generatedAt // empty' public/data/latest.json)"
-          gh workflow run news-stale.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-            -f state=fresh -f generatedAt="${generated_at}"
-          echo "Dispatched news-stale relay with state=fresh."
-
       - name: Write workflow summary
         if: ${{ always() && steps.cadence.outputs.should_run == 'true' }}
         env:

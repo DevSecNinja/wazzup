@@ -8,6 +8,9 @@ const API_VERSION = '2022-11-28';
 const USER_AGENT = 'wazzup-news-trigger';
 const ACTIVE_START_HOUR = 7;
 const ACTIVE_END_HOUR = 22;
+// Bounds each request including its body read, so a stalled endpoint cannot
+// hold the tick until the 15-minute Cron Trigger limit.
+export const REQUEST_TIMEOUT_MS = 15000;
 
 export function localClock(date, timeZone) {
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -66,7 +69,7 @@ function describeFailure(response) {
 
 async function dispatchWorkflow(fetchFn, env, workflow, inputs) {
   const { url, init } = dispatchRequest(env, workflow, inputs);
-  const response = await fetchFn(url, init);
+  const response = await fetchFn(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 300);
     throw new Error(`dispatch ${workflow} failed: ${describeFailure(response)} ${detail}`.trim());
@@ -74,15 +77,33 @@ async function dispatchWorkflow(fetchFn, env, workflow, inputs) {
 }
 
 async function readGeneratedAt(fetchFn, env, now) {
+  const base = env.SITE_URL.endsWith('/') ? env.SITE_URL : `${env.SITE_URL}/`;
+  const url = new URL('data/latest.json', base);
   // Pages serves latest.json with a short CDN max-age, so bust that cache too.
-  const url = `${env.SITE_URL.replace(/\/+$/, '')}/data/latest.json?t=${now.getTime()}`;
-  const response = await fetchFn(url, { cache: 'no-store', headers: { 'user-agent': USER_AGENT } });
+  url.searchParams.set('t', String(now.getTime()));
+  const response = await fetchFn(url.toString(), {
+    cache: 'no-store',
+    headers: { 'user-agent': USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   if (!response.ok) throw new Error(`read ${url} failed: HTTP ${response.status}`);
   const latest = await response.json();
   if (typeof latest?.generatedAt !== 'string' || Number.isNaN(Date.parse(latest.generatedAt))) {
     throw new Error('latest.json has no valid generatedAt');
   }
   return latest.generatedAt;
+}
+
+async function checkStaleness(fetchFn, env, now) {
+  const generatedAt = await readGeneratedAt(fetchFn, env, now);
+  const ageHours = staleAgeHours(generatedAt, now, env.TIME_ZONE, Number(env.STALE_AFTER_HOURS));
+  if (ageHours === null) return { stale: false, dispatched: false };
+  try {
+    await dispatchWorkflow(fetchFn, env, env.STALE_WORKFLOW, { state: 'stale', generatedAt, ageHours: String(ageHours) });
+    return { stale: true, dispatched: true };
+  } catch (error) {
+    return { stale: true, dispatched: false, error: error.message };
+  }
 }
 
 export async function runTick(env, now, fetchFn) {
@@ -94,25 +115,23 @@ export async function runTick(env, now, fetchFn) {
     return result;
   }
 
-  // Each step is independent: a failed staleness check must not block the
-  // dispatch that would fix the staleness.
-  try {
-    const generatedAt = await readGeneratedAt(fetchFn, env, now);
-    const ageHours = staleAgeHours(generatedAt, now, env.TIME_ZONE, Number(env.STALE_AFTER_HOURS));
-    result.stale = ageHours !== null;
-    if (ageHours !== null) {
-      await dispatchWorkflow(fetchFn, env, env.STALE_WORKFLOW, { state: 'stale', generatedAt, ageHours: String(ageHours) });
-      result.dispatched.push(env.STALE_WORKFLOW);
-    }
-  } catch (error) {
-    result.errors.push(`staleness check: ${error.message}`);
+  // The monitor and the News dispatch run side by side, so a slow or failing
+  // staleness check never delays the dispatch that would fix the staleness.
+  const [monitor, news] = await Promise.allSettled([
+    checkStaleness(fetchFn, env, now),
+    dispatchWorkflow(fetchFn, env, env.NEWS_WORKFLOW, { gated: 'true' }),
+  ]);
+  if (monitor.status === 'fulfilled') {
+    result.stale = monitor.value.stale;
+    if (monitor.value.dispatched) result.dispatched.push(env.STALE_WORKFLOW);
+    if (monitor.value.error) result.errors.push(`staleness alarm: ${monitor.value.error}`);
+  } else {
+    result.errors.push(`staleness check: ${monitor.reason.message}`);
   }
-
-  try {
-    await dispatchWorkflow(fetchFn, env, env.NEWS_WORKFLOW, { gated: 'true' });
+  if (news.status === 'fulfilled') {
     result.dispatched.push(env.NEWS_WORKFLOW);
-  } catch (error) {
-    result.errors.push(error.message);
+  } else {
+    result.errors.push(news.reason.message);
   }
   return result;
 }
