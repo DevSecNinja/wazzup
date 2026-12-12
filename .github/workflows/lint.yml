@@ -21,7 +21,7 @@ jobs:
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.11.12"
+      mise-version: "2026.11.14"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # No Go in this repo: skip golangci-lint. The reusable workflow still
