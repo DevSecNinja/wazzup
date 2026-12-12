@@ -38,9 +38,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('echo "missing_briefing_kind=${due_kind}" >>"${GITHUB_OUTPUT}"', cadence["run"])
         generation = next(step for step in workflow["jobs"]["generate"]["steps"] if step["name"] == "Generate and persist retained news state")
         self.assertEqual(
-            "${{ inputs.forceBriefing || steps.cadence.outputs.missing_briefing_kind || 'auto' }}",
+            "${{ steps.cadence.outputs.missing_briefing_kind || inputs.forceBriefing || 'auto' }}",
             generation["env"]["FORCE_BRIEFING"],
         )
+
+    def test_news_workflow_gated_dispatch_runs_the_scheduled_gate(self) -> None:
+        # The trigger Worker (#373) dispatches with gated=true; such runs must
+        # take the same freshness gate as schedule, while plain manual
+        # dispatches still run unconditionally.
+        workflow = yaml.safe_load(Path(".github/workflows/news.yml").read_text(encoding="utf-8"))
+        triggers = workflow[True]
+        self.assertIn("schedule", triggers)
+        gated = triggers["workflow_dispatch"]["inputs"]["gated"]
+        self.assertEqual("boolean", gated["type"])
+        self.assertIs(False, gated["default"])
+        self.assertIs(False, gated["required"])
+        cadence = next(step for step in workflow["jobs"]["generate"]["steps"] if step["name"] == "Check scheduled cadence")
+        self.assertEqual("${{ inputs.gated }}", cadence["env"]["GATED"])
+        self.assertIn('if [[ "${EVENT_NAME}" != "schedule" && "${GATED}" != "true" ]]; then', cadence["run"])
 
     def test_copilot_agents_do_not_override_runtime_model_policy(self) -> None:
         for agent in ("wazzup-curator", "wazzup-transparency-reporter", "wazzup-writer"):

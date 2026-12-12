@@ -1,0 +1,17 @@
+{
+  "name": "wazzup-news-trigger",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cloudflare Worker that dispatches the Wazzup News workflow on time and raises a stale-site alarm (#373).",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

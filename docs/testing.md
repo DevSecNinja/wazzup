@@ -22,7 +22,7 @@
 
 ## Implemented test suite
 
-The current test suite uses Python `unittest` and lightweight scripts instead of pytest or a JavaScript test runner.
+The current test suite uses Python `unittest` and lightweight scripts instead of pytest. The few JavaScript units with real logic (the trigger Worker and the PWA staleness indicator) use the built-in Node.js test runner, so there is still no npm dependency for tests.
 
 Implemented tests:
 
@@ -36,7 +36,10 @@ Implemented tests:
 - [../tests/fixtures/copilot-model-policy-cases.json](../tests/fixtures/copilot-model-policy-cases.json): identical test-only corpus shared with the `DevSecNinja/.github` producer. Each raw JSON document is passed directly to the real consumer parser, preserving duplicate keys and numeric spelling for strict-JSON parity checks. Tests use the committed local copy, never the producer checkout or network.
 - [../tests/test_build_info.py](../tests/test_build_info.py): generated build metadata used by the footer and service worker versioning.
 - [../tests/test_pwa_assets.py](../tests/test_pwa_assets.py): install icons, 24-hour time formatting hooks, build-versioned service worker registration, footer metadata hooks, simplified header, yesterday-summary hooks, capped headlines, article-temperature hooks, source-tag chips, structured item-card hooks, and service worker cache versioning.
-- [../tests/test_workflows.py](../tests/test_workflows.py): important workflow cadence guardrails such as the News schedule.
+- [../tests/test_workflows.py](../tests/test_workflows.py): important workflow cadence guardrails such as the News schedule and the `gated` dispatch input used by the trigger Worker.
+- [../tests/test_stale_alarm.py](../tests/test_stale_alarm.py): `news-stale` issue lifecycle (open once, keep, close on fresh, reopen) and GitHub API retry and rate-limit handling against a fake transport.
+- [../worker/test/index.test.js](../worker/test/index.test.js): trigger Worker local-hour gate across CET/CEST, the `workflow_dispatch` payload, stale/fresh decisions with the overnight grace period, and error handling, with mocked `fetch`.
+- [../tests/js/freshness.test.mjs](../tests/js/freshness.test.mjs): PWA "Last updated N hours ago" indicator.
 
 Implemented validation commands:
 
@@ -44,6 +47,7 @@ Implemented validation commands:
 task format:check              # UTF-8, trailing newline, trailing whitespace
 task lint                      # Python syntax parse via ast
 task test                      # unittest discovery
+task test:js                   # Node.js test runner for the Worker and PWA freshness logic
 task build                     # compile Python modules
 task hooks:run                 # lefthook local pre-commit checks
 task pipeline:generate:fixtures
@@ -112,7 +116,7 @@ task pages:build               # restore retained state and validate Pages data
 - Keyboard navigation works for briefing sections.
 - Basic accessibility checks pass.
 
-Frontend tests are currently static asset and hook tests in [../tests/test_pwa_assets.py](../tests/test_pwa_assets.py) because the app deliberately has no Node package/build/test setup. Add browser-level tests once the UI needs interaction and accessibility coverage beyond these static checks.
+Frontend tests are mostly static asset and hook tests in [../tests/test_pwa_assets.py](../tests/test_pwa_assets.py) because the app deliberately has no npm build setup. Pure logic that is worth running, like the staleness indicator in [../public/freshness.js](../public/freshness.js), lives in a small ES module tested with `node --test`. Add browser-level tests once the UI needs interaction and accessibility coverage beyond these checks.
 
 ## Prompt regression tests
 

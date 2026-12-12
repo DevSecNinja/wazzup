@@ -7,6 +7,8 @@ on:
     # minutes and let the freshness gate below enforce the two-hour cadence.
     # 05:00-20:59 UTC covers the 07:00-21:59 Europe/Amsterdam active window in
     # both CET and CEST; the gate trims the edge hours to local time.
+    # The primary trigger is the Cloudflare Worker in worker/, which dispatches
+    # this workflow with gated=true on time (#373); this schedule is a fallback.
     - cron: "7,27,47 5-20 * * *"
   workflow_dispatch:
     inputs:
@@ -28,6 +30,11 @@ on:
         options:
           - copilot-cli
           - fake
+      gated:
+        description: "Apply the scheduled freshness and cadence gate (set by the trigger Worker)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -54,11 +61,15 @@ jobs:
         id: cadence
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # true when the trigger Worker dispatched this run; such runs are
+          # gated exactly like scheduled ones.
+          GATED: ${{ inputs.gated }}
           GH_TOKEN: ${{ github.token }}
           STATE_RELEASE: news-state
           STATE_ASSET: wazzup-state.zip
-          # Regenerate once the persisted state is older than this. Ticks are
-          # 20 minutes apart, so generations land 100-120 minutes apart.
+          # Regenerate once the persisted state is older than this. Worker ticks
+          # are 30 minutes apart (scheduled fallback ticks 20), so generations
+          # land about two hours apart.
           CADENCE_INTERVAL_MINUTES: "100"
           # After a failed generation, wait this long before retrying so a
           # persistent failure (for example a token rate limit) does not burn
@@ -79,7 +90,7 @@ jobs:
             exit 0
           }
 
-          if [[ "${EVENT_NAME}" != "schedule" ]]; then
+          if [[ "${EVENT_NAME}" != "schedule" && "${GATED}" != "true" ]]; then
             decide true "manual dispatch"
           fi
 
@@ -208,7 +219,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AI_PROVIDER: ${{ steps.ai.outputs.provider }}
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_REQUESTS_PAT || secrets.COPILOT_GITHUB_TOKEN }}
-          FORCE_BRIEFING: ${{ inputs.forceBriefing || steps.cadence.outputs.missing_briefing_kind || 'auto' }}
+          # The gate's missing-briefing pin only exists for schedule and gated runs,
+          # and wins there because a gated dispatch sends forceBriefing=auto.
+          FORCE_BRIEFING: ${{ steps.cadence.outputs.missing_briefing_kind || inputs.forceBriefing || 'auto' }}
         run: task news:generate
 
       - name: Upload generated public artifact
@@ -235,10 +248,24 @@ jobs:
           gh workflow run pages.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
           echo "Dispatched Pages deployment for refreshed news state."
 
+      # Close any open news-stale alarm (#373) through the relay so the issue
+      # stays owned by one workflow. A failed dispatch must not fail the run.
+      - name: Clear news-stale alarm
+        if: ${{ steps.cadence.outputs.should_run == 'true' && steps.pages.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |-
+          set -euo pipefail
+          generated_at="$(jq -r '.generatedAt // empty' public/data/latest.json)"
+          gh workflow run news-stale.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
+            -f state=fresh -f generatedAt="${generated_at}"
+          echo "Dispatched news-stale relay with state=fresh."
+
       - name: Write workflow summary
         if: ${{ always() && steps.cadence.outputs.should_run == 'true' }}
         env:
-          FORCE_BRIEFING: ${{ inputs.forceBriefing || steps.cadence.outputs.missing_briefing_kind || 'auto' }}
+          FORCE_BRIEFING: ${{ steps.cadence.outputs.missing_briefing_kind || inputs.forceBriefing || 'auto' }}
           AI_PROVIDER: ${{ steps.ai.outputs.provider }}
           GENERATION_OUTCOME: ${{ steps.generation.outcome }}
           PAGES_OUTCOME: ${{ steps.pages.outcome }}
@@ -260,11 +287,12 @@ jobs:
         if: ${{ steps.cadence.outputs.should_run != 'true' }}
         env:
           CADENCE_REASON: ${{ steps.cadence.outputs.reason }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |-
           {
             echo "## Wazzup news state"
             echo ""
-            echo "- Skipped scheduled run: ${CADENCE_REASON}"
-            echo "- Active cadence: state older than two hours, checked every 20 minutes from 07:00 to 21:59 local time"
+            echo "- Skipped gated run (${EVENT_NAME}): ${CADENCE_REASON}"
+            echo "- Active cadence: state older than two hours, checked every 30 minutes by the trigger Worker (20-minute schedule fallback) from 07:00 to 21:59 local time"
             echo "- Overnight cadence: skipped"
           } >>"${GITHUB_STEP_SUMMARY}"

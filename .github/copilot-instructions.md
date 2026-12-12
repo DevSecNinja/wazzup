@@ -15,11 +15,15 @@ asset, and publishes `public/` to GitHub Pages.
   dependency: `PyYAML` (see [requirements.txt](../requirements.txt)).
 - Frontend: vanilla **HTML/CSS/JavaScript** under [public/](../public).
 - Tests: stdlib **unittest** under [tests/](../tests) with RSS fixtures in
-  [tests/fixtures/](../tests/fixtures).
+  [tests/fixtures/](../tests/fixtures), plus `node --test` for the trigger
+  Worker ([worker/test/](../worker/test)) and PWA logic ([tests/js/](../tests/js)).
 - Automation: **mise** + **Task** ([Taskfile.yml](../Taskfile.yml)). A thin
   [Makefile](../Makefile) just shells out to `task`.
+- Trigger: a Cloudflare Worker in [worker/](../worker) dispatches `news.yml`
+  (#373). Only the owner deploys it; never run `wrangler deploy` or
+  `wrangler secret` in PR validation.
 - Repo size: small (~10 Python modules, ~10 unit-test modules, a few
-  workflows). No `node_modules`, no compiled artifacts, no `requirements-dev.txt`.
+  workflows). No committed `node_modules`, no compiled artifacts, no `requirements-dev.txt`.
 
 ## Environment and tooling
 
@@ -69,7 +73,7 @@ The CI workflow ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs,
 in order:
 
 1. `task install` – installs `PyYAML`.
-2. `task ci` – runs `format:check`, `lint`, `test`, `build`.
+2. `task ci` – runs `format:check`, `lint`, `test`, `test:js`, `build`.
 3. `task pipeline:generate:fixtures` – deterministic briefing from
    `tests/fixtures` with `AI_PROVIDER=fake`.
 4. `task validate:data` – schema/shape checks of `public/data`.
@@ -82,6 +86,7 @@ pieces (validated to work in this devcontainer) are:
 | Format check      | `task format:check`               | `python3 scripts/check_format.py`                                                                               |
 | Python lint (AST) | `task lint`                       | `python3 scripts/lint.py`                                                                                       |
 | Unit tests        | `task test`                       | `PYTHONPATH=src python3 -m unittest discover -s tests`                                                          |
+| JS tests          | `task test:js`                    | `node --test "worker/test/*.test.js" "tests/js/*.test.mjs"`                                                     |
 | Compile check     | `task build`                      | `python3 -m compileall -q src scripts`                                                                          |
 | Build metadata    | `task build:metadata`             | `PYTHONPATH=src python3 -m wazzup.build_info`                                                                   |
 | Fixture pipeline  | `task pipeline:generate:fixtures` | `PYTHONPATH=src AI_PROVIDER=fake python3 -m wazzup.pipeline --fixture-dir tests/fixtures --force-briefing auto` |
@@ -102,7 +107,7 @@ Notes / gotchas observed:
 Repo root:
 
 ```
-.devcontainer/  .github/  config/  docs/  public/  scripts/  src/  tests/
+.devcontainer/  .github/  config/  docs/  public/  scripts/  src/  tests/  worker/
 .mise.toml  .lefthook.toml  .yamlfmt.yaml  .yamllint.yaml  dprint.json
 Taskfile.yml  Makefile  pyproject.toml  requirements.txt  renovate.json5
 README.md  LICENSE  .gitignore
@@ -136,6 +141,8 @@ Python package [src/wazzup/](../src/wazzup):
   console script.
 - [`build_info.py`](../src/wazzup/build_info.py) – writes static build metadata
   (`public/data/build-info.json`) for the PWA footer and SW cache version.
+- [`stale_alarm.py`](../src/wazzup/stale_alarm.py) – stdlib-only relay used by
+  `news-stale.yml` to open, keep, or close the single `news-stale` issue.
 - [`config.py`](../src/wazzup/config.py), [`models.py`](../src/wazzup/models.py) –
   YAML config loading and dataclasses.
 
@@ -145,15 +152,17 @@ Configuration consumed at runtime:
 - [config/interests.yml](../config/interests.yml) – interests, weights, locale,
   timezone (`Europe/Amsterdam`), retention (35 days).
 
-PWA static assets in [public/](../public): `index.html`, `app.js`, `styles.css`,
-`sw.js`, `manifest.webmanifest`, `icons/`. Generated data lives under
-`public/data/` and is not committed (see `.gitignore`).
+PWA static assets in [public/](../public): `index.html`, `app.js`,
+`freshness.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `icons/`.
+Generated data lives under `public/data/` and is not committed (see `.gitignore`).
 
 GitHub Actions workflows ([.github/workflows/](../.github/workflows)):
 
 - `ci.yml` – PR validation (the one you must keep green).
 - `lint.yml` – reusable lint pipeline (Markdown / YAML / workflows).
-- `news.yml` – scheduled briefing generation; cadence-gated.
+- `news.yml` – briefing generation; cadence-gated for `schedule` and for
+  `workflow_dispatch` with `gated=true` (the trigger Worker's dispatch).
+- `news-stale.yml` – relay that opens/closes the `news-stale` alarm issue.
 - `pages.yml` – GitHub Pages deploy via reusable workflow.
 - `autofix.yml`, `labeler.yml`, `label-sync.yml`, `config-sync.yml` –
   repo automation.

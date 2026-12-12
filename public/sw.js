@@ -2,7 +2,7 @@ const BUILD_ID = new URL(self.location.href).searchParams.get('v') || 'dev';
 const CACHE_NAME = `wazzup-${BUILD_ID}`;
 const STATE_CACHE_NAME = 'wazzup-meta';
 const BRIEFING_STATE_KEY = './__briefing_state__';
-const STATIC_ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/favicon.svg', 'icons/icon-192.png'];
+const STATIC_ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'freshness.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/favicon.svg', 'icons/icon-192.png'];
 const BACKGROUND_SYNC_TAG = 'wazzup-hourly-update';
 
 function resolveDataUrl(path) {
