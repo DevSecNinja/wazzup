@@ -393,18 +393,24 @@ Podcast support should reuse the source adapter pattern:
 
 Audio transcription should be opt-in due to cost, latency, and copyright considerations.
 
-## Future API and MCP readiness
+## MCP interface and future API readiness
 
-To avoid rework, the current app treats static JSON contracts as canonical. A later API or MCP server can expose the same operations:
+The [read-only MCP server](mcp.md) uses the canonical published JSON contracts
+without scraping the frontend or importing the feed/AI pipeline.
+`mcp_data.py` validates public HTTPS artifacts or an explicitly configured local
+snapshot; `mcp_server.py` exposes six tools and four resources using the official
+Python SDK over stdio. Each operation uses a bounded, retention-aware snapshot
+and returns original citations, ranking reasons, and publication provenance.
 
-- `list_briefings(window, kind)`
-- `get_briefing(id)`
-- `list_items(window, sourceType, interests)`
-- `explain_score(itemId)`
-- `search_items(query)`
-- `mark_saved(itemId)` if user state is later introduced
+The tools are `list_briefings`, `get_briefing`, `search_articles`, `get_article`,
+`get_source_status`, and `get_transparency_report`. Score explanations are part of
+article detail, not a second scoring implementation. Searches include the ranked
+candidate set, not just curated briefing selections. Missing retained content
+fails explicitly, including kind-specific latest pointers whose files expired.
 
-The future MCP server should depend on the domain contracts in [../src/wazzup](../src/wazzup), not scrape the frontend.
+A future HTTP API or Streamable HTTP adapter can reuse the query layer, but
+hosting and authentication are separate work. There are no write operations,
+saved-item state, workflow triggers, new model calls, or remote listener.
 
 ## Security and privacy
 

@@ -11,8 +11,10 @@ feeds, ranks items against configured interests, generates English briefings
 through an AI provider abstraction, persists rolling state in a GitHub Release
 asset, and publishes `public/` to GitHub Pages.
 
-- Backend: **Python** under [src/wazzup](../src/wazzup). Single runtime
-  dependency: `PyYAML` (see [requirements.txt](../requirements.txt)).
+- Backend: **Python** under [src/wazzup](../src/wazzup). Runtime dependencies:
+  `PyYAML` and the official `mcp` SDK (see [requirements.txt](../requirements.txt)).
+  The read-only stdio server is documented in [docs/mcp.md](../docs/mcp.md);
+  it reads published artifacts without importing the feed or AI pipeline.
 - Frontend: vanilla **HTML/CSS/JavaScript** under [public/](../public).
 - Tests: stdlib **unittest** under [tests/](../tests) with RSS fixtures in
   [tests/fixtures/](../tests/fixtures).

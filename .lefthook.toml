@@ -31,4 +31,4 @@ run = "task ci"
 glob = ["*.py", "src/**/*.py", "scripts/**/*.py", "tests/**/*.py"]
 
 [commit-msg.commands.cocogitto]
-run = "mise exec -- cog verify \"$(cat {1})\""
+run = "mise exec -- cog verify --file '{1}'"
