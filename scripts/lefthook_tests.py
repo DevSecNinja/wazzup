@@ -3,7 +3,7 @@
 Follows DevSecNinja/.github ADR 0016 (scoped pre-commit tests). For each path:
 
 1. ``tests/test_*.py`` selects itself.
-2. Manifests, tool pins, ``config/``, fixtures, shared test helpers and the
+2. Manifests, tool pins, the hook config, ``config/``, fixtures, shared test helpers and the
    shared ``models``/``__init__`` modules select the full suite.
 3. ``src/wazzup/<module>.py`` selects every test that imports the module,
    directly or through other ``src/wazzup`` modules (derived with ``ast``).
@@ -36,7 +36,7 @@ TIMEOUT_SECONDS = 300
 SHARED_MODULES = {"__init__", "models"}
 # Manifests, tool pins, runner config, fixtures and config read through src
 # defaults: a change here runs the full suite.
-FULL_SUITE_PATHS = {"requirements.txt", "pyproject.toml", ".python-version", ".mise.toml", "Taskfile.yml"}
+FULL_SUITE_PATHS = {"requirements.txt", "pyproject.toml", ".python-version", ".mise.toml", "Taskfile.yml", ".lefthook.toml"}
 FULL_SUITE_PREFIXES = ("config/", "tests/fixtures/")
 # Covered by the js-tests hook, not by the Python tests.
 JS_ONLY_PREFIXES = ("worker/src/", "worker/test/", "tests/js/")
@@ -45,7 +45,7 @@ NO_TESTS = {"scripts/check_format.py", "scripts/lint.py"}
 # The mapper's own test names many paths as test data, so it is mapped
 # explicitly instead of through the literal-path rule.
 SELF_TEST = "tests/test_lefthook_tests.py"
-SELF_INPUTS = {"scripts/lefthook_tests.py", ".lefthook.toml"}
+SELF_INPUTS = {"scripts/lefthook_tests.py"}
 
 FULL = "full"
 

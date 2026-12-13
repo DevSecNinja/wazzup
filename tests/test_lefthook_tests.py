@@ -71,6 +71,7 @@ class LefthookTestsMapperTest(unittest.TestCase):
             ".python-version",
             ".mise.toml",
             "Taskfile.yml",
+            ".lefthook.toml",
             "config/sources.yml",
             "tests/fixtures/feed.xml",
             "tests/helpers.py",
@@ -117,8 +118,14 @@ class LefthookTestsMapperTest(unittest.TestCase):
 
     def test_hook_glob_covers_every_input(self) -> None:
         globs = hook_globs("python-tests")
-        files = set(tracked_files())
-        named = {name for _, names in mapper._test_index().values() for name in names if name in files}
+        # Every file a test reads, including files under a directory it builds paths from.
+        index = mapper._test_index()
+        named = {
+            path
+            for path in tracked_files()
+            if not path.startswith("src/")
+            and any(mapper._names(names, path) for _, names in index.values())
+        }
         required = (
             named
             | mapper.FULL_SUITE_PATHS

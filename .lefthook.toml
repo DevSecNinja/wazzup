@@ -36,7 +36,7 @@ glob = ["*.py"]
 # for manifests, tool pins, config, fixtures and unknown paths; CI runs `task ci`.
 # tests/test_lefthook_tests.py fails when a path a test reads is missing here.
 [pre-commit.commands.python-tests]
-run = "mise exec -- python3 scripts/lefthook_tests.py {staged_files}"
+run = "timeout 300 mise exec -- python3 scripts/lefthook_tests.py {staged_files}"
 glob = [
   "*.py",
   "config/**",
