@@ -61,7 +61,7 @@ glob = [
 
 [pre-commit.commands.js-tests]
 run = "timeout 300 mise exec -- task test:js"
-glob = ["worker/**", "tests/js/**", "public/*.js"]
+glob = ["worker/**", "tests/js/**", "public/*.js", ".mise.toml", "Taskfile.yml", ".lefthook.toml"]
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify \"$(cat {1})\""

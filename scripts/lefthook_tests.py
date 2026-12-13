@@ -7,8 +7,8 @@ Follows DevSecNinja/.github ADR 0016 (scoped pre-commit tests). For each path:
    shared ``models``/``__init__`` modules select the full suite.
 3. ``src/wazzup/<module>.py`` selects every test that imports the module,
    directly or through other ``src/wazzup`` modules (derived with ``ast``).
-4. A path that a test names as a string literal (``"public/app.js"``) selects
-   that test.
+4. A path that a test names as a string literal (``"public/app.js"``), or a
+   path under a directory a test names, selects that test.
 5. JavaScript-only paths select nothing; the ``js-tests`` hook covers them.
 6. Unknown paths select the full suite.
 
@@ -107,6 +107,21 @@ def _test_index() -> dict[str, tuple[set[str], set[str]]]:
     return index
 
 
+def _names(names: set[str], path: str) -> bool:
+    """Whether a test names the path, or a directory it builds the path from.
+
+    ``f".github/agents/{name}.agent.md"`` and ``Path(".github/workflows") / name``
+    leave the directory as a string constant, so a staged file under it selects
+    the test too.
+    """
+    if path in names:
+        return True
+    for name in names:
+        directory = name.rstrip("/")
+        if directory and path.startswith(directory + "/") and (ROOT / directory).is_dir():
+            return True
+    return False
+
 def select(paths: list[str]) -> list[str] | str:
     """Return the test files to run, or FULL for the whole suite."""
     if not paths:
@@ -132,7 +147,7 @@ def select(paths: list[str]) -> list[str] | str:
                 return FULL
             selected |= users
             continue
-        users = {test for test, (_, names) in index.items() if path in names}
+        users = {test for test, (_, names) in index.items() if _names(names, path)}
         if path in SELF_INPUTS:
             users.add(SELF_TEST)
         if users:

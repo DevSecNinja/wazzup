@@ -53,6 +53,12 @@ class LefthookTestsMapperTest(unittest.TestCase):
         self.assertIn("tests/test_pwa_assets.py", mapper.select(["src/wazzup/publisher.py"]))
         self.assertEqual(["tests/test_performance.py", "tests/test_pwa_assets.py"], mapper.select(["public/app.js"]))
 
+    def test_path_under_a_directory_a_test_builds_paths_from_selects_it(self) -> None:
+        # test_workflows reads f".github/agents/{name}.agent.md".
+        selection = mapper.select([".github/agents/wazzup-writer.agent.md"])
+        self.assertIn("tests/test_workflows.py", selection)
+        self.assertIn("tests/test_ai.py", selection)
+
     def test_test_file_selects_itself(self) -> None:
         self.assertEqual(["tests/test_feeds.py"], mapper.select(["tests/test_feeds.py"]))
 
