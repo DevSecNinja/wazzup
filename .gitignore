@@ -10,3 +10,7 @@ build/
 .state/
 public/data/
 public/build-info.json
+node_modules/
+.wrangler/
+worker/.dev.vars*
+worker/.env*

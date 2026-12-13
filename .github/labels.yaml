@@ -19,3 +19,6 @@
 - name: area/renovate
   color: "027fa0"
   description: Renovate configuration and dependency update automation
+- name: news-stale
+  color: "d93f0b"
+  description: The live news site has not regenerated for hours (opened and closed by the trigger Worker)

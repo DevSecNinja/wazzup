@@ -207,6 +207,19 @@ main {
   font-size: 0.85rem;
 }
 
+.stale-notice {
+  display: inline-block;
+  margin: 0.25rem 0 0;
+  border: 1px solid var(--warning);
+  border-radius: 999px;
+  padding: 0.2rem 0.75rem;
+  color: var(--warning);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.stale-notice[hidden] { display: none; }
+
 .section {
   margin-top: 1.5rem;
 }

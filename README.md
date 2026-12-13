@@ -8,6 +8,7 @@ Wazzup is a GitHub-native personal news briefing app. It collects configured RSS
 - [Architecture](docs/architecture.md)
 - [Testing strategy](docs/testing.md)
 - [GitHub Actions design](docs/github-actions.md)
+- [News trigger Worker and owner runbook](worker/README.md)
 - [ADR 0001: GitHub-native static architecture](docs/adr/0001-github-native-static-architecture.md)
 - [ADR 0002: AI execution strategy](docs/adr/0002-ai-execution-strategy.md)
 - [ADR 0003: Generated data state storage](docs/adr/0003-generated-data-state-storage.md)
@@ -45,7 +46,8 @@ Important current limitations and deviations from the original target architectu
 - The backend is Python under [src/wazzup](src/wazzup), not TypeScript.
 - The frontend is vanilla JavaScript in [public/app.js](public/app.js), not TypeScript/Web Components yet.
 - JSON Feed and podcast adapters are modeled but not implemented yet.
-- Automatic morning/evening due-time selection is implemented in the pipeline and exposed through the scheduled workflow's `auto` mode; the workflow ticks every 20 minutes in the active window and regenerates when the persisted state is older than about two hours.
+- Automatic morning/evening due-time selection is implemented in the pipeline and exposed through the scheduled workflow's `auto` mode. A [Cloudflare trigger Worker](worker/README.md) dispatches the News workflow every 30 minutes in the active window, because GitHub delivers only a few scheduled runs ([#373](https://github.com/DevSecNinja/wazzup/issues/373)). The workflow's 20-minute schedule remains as a fallback, and the workflow regenerates when the persisted state is older than about two hours.
+- The same Worker opens a `news-stale` issue when the live site has not updated for 4 hours in the active window, and the PWA shows "Last updated N hours ago" after 3 hours. The Worker is deployed by the owner with `wrangler`; see its [runbook](worker/README.md#owner-runbook).
 - JSON is the canonical generated state consumed by the PWA.
 - Copilot CLI is optional at runtime. If no `COPILOT_REQUESTS_PAT` or `COPILOT_GITHUB_TOKEN` secret exists, the News workflow falls back to the deterministic fake provider so the pipeline and Pages deployment continue to work.
 - The service worker cache is versioned from generated build metadata; the footer shows the short commit and links back to the repository.

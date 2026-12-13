@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 TEXT_SUFFIXES = {".py", ".md", ".yml", ".yaml", ".json", ".toml", ".css", ".js", ".html", ".webmanifest"}
-EXCLUDED_PARTS = {".git", "__pycache__", ".pytest_cache", "public/data", ".venv"}
+EXCLUDED_PARTS = {".git", "__pycache__", ".pytest_cache", "public/data", ".venv", "node_modules", ".wrangler"}
 
 
 def is_excluded(path: Path) -> bool:

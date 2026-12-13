@@ -1,3 +1,5 @@
+import { staleNoticeText } from './freshness.js';
+
 const briefingEl = document.querySelector('#briefing');
 const sourcesEl = document.querySelector('#sources');
 const yesterdayEl = document.querySelector('#yesterday');
@@ -8,6 +10,7 @@ const refreshButton = document.querySelector('#refreshButton');
 const notifyButton = document.querySelector('#notifyButton');
 const commitLink = document.querySelector('#commitLink');
 const starCountText = document.querySelector('#starCountText');
+const staleNoticeEl = document.querySelector('#staleNotice');
 
 const REPOSITORY = 'DevSecNinja/wazzup';
 const FALLBACK_TIME_ZONE = 'Europe/Amsterdam';
@@ -21,6 +24,7 @@ const NOTIFICATIONS_DISABLED_STORAGE_KEY = 'wazzup:notificationsDisabled';
 const REFRESHED_BUILD_STORAGE_KEY = 'wazzup:refreshedBuildId';
 const SEEN_VIEWPORT_LINE_RATIO = 0.25;
 const SCROLL_BOTTOM_EPSILON = 4;
+const STALE_NOTICE_REFRESH_MS = 5 * 60 * 1000;
 
 let seenPositionFrame = 0;
 let seenPositionState = null;
@@ -698,6 +702,18 @@ function renderHero(briefing) {
   }
 }
 
+function renderStaleNotice(generatedAt, timeZone) {
+  if (!staleNoticeEl) return;
+  let text;
+  try {
+    text = staleNoticeText(generatedAt, new Date(), timeZone || FALLBACK_TIME_ZONE);
+  } catch {
+    text = staleNoticeText(generatedAt, new Date(), FALLBACK_TIME_ZONE);
+  }
+  staleNoticeEl.textContent = text;
+  staleNoticeEl.hidden = !text;
+}
+
 function renderSources(status) {
   const sources = (status.sources || [])
     .slice()
@@ -1079,6 +1095,8 @@ async function main() {
     const appState = { latest, manifest, currentBriefing: briefing, currentDayKey };
     const currentDayBriefings = await loadBriefingSetForDay(manifest, latest, briefing, currentDayKey);
     renderHero(briefing);
+    renderStaleNotice(latest.generatedAt, briefing.timezone);
+    window.setInterval(() => renderStaleNotice(latest.generatedAt, briefing.timezone), STALE_NOTICE_REFRESH_MS);
     renderBriefingForDay(appState, currentDayBriefings.length ? currentDayBriefings : [briefing], currentDayKey);
     renderArchivePicker(manifest, currentDayKey, (selectedDayKey) => selectBriefingDay(appState, selectedDayKey));
     window.addEventListener('scroll', scheduleSeenPositionCheck, { passive: true });

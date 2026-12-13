@@ -33,6 +33,7 @@ area/github:
           - .github/**/*
           - .mise.toml
           - Taskfile.yml
+          - worker/**/*
 
 area/renovate:
   - changed-files:

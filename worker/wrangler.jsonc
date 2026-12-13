@@ -1,0 +1,36 @@
+{
+  // Wazzup news trigger (#373). Deploy with `npx wrangler deploy` from this
+  // directory; see worker/README.md for the owner runbook.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "wazzup-news-trigger",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Cron-only Worker: no public workers.dev or preview URL.
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": {
+    // UTC. 05:00-20:59 UTC covers 07:00-21:59 Europe/Amsterdam in both CET and
+    // CEST; the Worker drops ticks outside that local window. One expression is
+    // one of the five Cron Triggers a Workers Free account allows.
+    "crons": ["17,47 5-20 * * *"]
+  },
+  "vars": {
+    "GITHUB_REPOSITORY": "DevSecNinja/wazzup",
+    "WORKFLOW_REF": "main",
+    "NEWS_WORKFLOW": "news.yml",
+    "STALE_WORKFLOW": "news-stale.yml",
+    "SITE_URL": "https://news.ravensberg.org",
+    "TIME_ZONE": "Europe/Amsterdam",
+    "STALE_AFTER_HOURS": "4"
+  },
+  "secrets": {
+    // Fine-grained PAT for DevSecNinja/wazzup only, Actions: read and write.
+    // Set with `npx wrangler secret put GITHUB_PAT`; deploys fail until it exists.
+    "required": ["GITHUB_PAT"]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}

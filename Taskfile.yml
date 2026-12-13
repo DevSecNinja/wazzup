@@ -47,6 +47,11 @@ tasks:
     cmds:
       - '{{.PYTHON}} -m unittest discover -s tests'
 
+  test:js:
+    desc: Run the trigger Worker and PWA JavaScript tests with the Node.js test runner
+    cmds:
+      - node --test "worker/test/*.test.js" "tests/js/*.test.mjs"
+
   build:
     desc: Compile Python modules
     cmds:
@@ -196,4 +201,5 @@ tasks:
       - task: format:check
       - task: lint
       - task: test
+      - task: test:js
       - task: build
