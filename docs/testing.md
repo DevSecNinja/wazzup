@@ -40,6 +40,15 @@ Implemented tests:
 - [../tests/test_stale_alarm.py](../tests/test_stale_alarm.py): `news-stale` issue lifecycle (open once, keep, close on fresh, reopen) and GitHub API retry and rate-limit handling against a fake transport.
 - [../worker/test/index.test.js](../worker/test/index.test.js): trigger Worker local-hour gate across CET/CEST, the `workflow_dispatch` payload, stale/fresh decisions with the overnight grace period, and error handling, with mocked `fetch`.
 - [../tests/js/freshness.test.mjs](../tests/js/freshness.test.mjs): PWA "Last updated N hours ago" indicator.
+- [../tests/test_lefthook_tests.py](../tests/test_lefthook_tests.py): the scoped pre-commit test mapper, and that the hook's glob covers every path a test reads.
+
+The pre-commit hook runs only the tests affected by the staged files
+(DevSecNinja/.github ADR 0016). [`scripts/lefthook_tests.py`](../scripts/lefthook_tests.py)
+selects the unittest modules that import a staged `src/wazzup` module, directly
+or through other modules, or that name a staged path. Manifests, tool pins,
+`config/`, fixtures, shared modules and unknown paths run the full suite.
+`python3 scripts/lefthook_tests.py --print <paths>` shows the selection. JS
+changes run `task test:js`, and CI always runs `task ci`.
 
 Implemented validation commands:
 

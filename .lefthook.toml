@@ -26,9 +26,42 @@ run = "mise exec -- dprint fmt {staged_files}"
 glob = ["**/*.md"]
 stage_fixed = true
 
+# Quick whole-repo checks on any Python change.
+[pre-commit.commands.python-checks]
+run = "timeout 300 mise exec -- task format:check lint build"
+glob = ["*.py"]
+
+# Only the unit tests affected by the staged files (DevSecNinja/.github ADR 0016).
+# scripts/lefthook_tests.py maps paths to tests and falls back to the full suite
+# for manifests, tool pins, config, fixtures and unknown paths; CI runs `task ci`.
+# tests/test_lefthook_tests.py fails when a path a test reads is missing here.
 [pre-commit.commands.python-tests]
-run = "task ci"
-glob = ["*.py", "src/**/*.py", "scripts/**/*.py", "tests/**/*.py"]
+run = "timeout 300 mise exec -- python3 scripts/lefthook_tests.py {staged_files}"
+glob = [
+  "*.py",
+  "config/**",
+  "public/**",
+  "tests/fixtures/**",
+  "worker/wrangler.jsonc",
+  ".github/workflows/*",
+  ".github/agents/*",
+  ".github/ISSUE_TEMPLATE/*",
+  ".github/*.yaml",
+  "renovate.json5",
+  "dprint.json",
+  ".yamlfmt.yaml",
+  ".yamllint.yaml",
+  ".lefthook.toml",
+  ".mise.toml",
+  ".python-version",
+  "requirements*.txt",
+  "pyproject.toml",
+  "Taskfile.yml",
+]
+
+[pre-commit.commands.js-tests]
+run = "timeout 300 mise exec -- task test:js"
+glob = ["worker/**", "tests/js/**", "public/*.js", ".mise.toml", "Taskfile.yml", ".lefthook.toml"]
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify \"$(cat {1})\""
