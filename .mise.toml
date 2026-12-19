@@ -4,7 +4,7 @@ min_version = "2026.11.14"
 [tools]
 python = "3.15.2"
 # renovate: datasource=node-version depName=node
-node = "24.23.0"
+node = "26.14.0"
 # renovate: datasource=github-releases depName=go-task/task
 "github:go-task/task" = "3.55.0"
 # renovate: datasource=npm depName=@github/copilot
