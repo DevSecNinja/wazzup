@@ -9,7 +9,7 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "wrangler": "4.174.0"
+    "wrangler": "4.177.0"
   },
   "engines": {
     "node": ">=22"
