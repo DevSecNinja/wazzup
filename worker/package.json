@@ -11,6 +11,14 @@
   "devDependencies": {
     "wrangler": "4.177.0"
   },
+  "//": [
+    "overrides.miniflare.ws: miniflare 5.20261217.1 (wrangler 4.177.0, both latest) pins ws 8.23.1, which is affected by GHSA-w7p6-25gg-jppr and GHSA-25qv-j4h4-x525. Remove this override once miniflare depends on ws >=8.23.4."
+  ],
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
+  },
   "engines": {
     "node": ">=22"
   }
